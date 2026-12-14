@@ -1,11 +1,11 @@
-import { duration, size, t } from '../lib/i18n.svelte'
-import type { Item } from '../lib/store.svelte'
+import { date, duration, size, t } from '../lib/i18n.svelte'
+import { store, type Item } from '../lib/store.svelte'
 
 export type Tone = 'accent' | 'good' | 'warn' | 'bad' | 'muted'
 
 export function tone(item: Item): Tone {
-  const { state, activity } = item.info
-  if (state === 'completed') return 'good'
+  const { state, activity, outcome } = item.info
+  if (state === 'completed') return outcome.problem ? 'warn' : activity ? 'accent' : 'good'
   if (state === 'failed') return 'bad'
   if (state !== 'active') return 'muted'
   return activity === 'offline' || activity === 'retrying' ? 'warn' : 'accent'
@@ -22,11 +22,25 @@ export function amount(item: Item): string {
 
 /** What is going on, in a few words. */
 export function status(item: Item): string {
-  const { state, activity } = item.info
+  const { state, activity, outcome, completedAt } = item.info
+  if (activity) return t(`status.${activity}`)
   if (state === 'active') {
-    if (activity) return t(`status.${activity}`)
     if (!item.speed) return t('status.connecting')
     return item.remaining === null ? '' : t('status.left', { time: duration(item.remaining) })
   }
+  if (state === 'waiting') {
+    const running = store.queues.some((queue) => queue.id === item.info.queue && queue.running)
+    return t(running ? 'status.waiting' : 'status.held')
+  }
+  if (state === 'completed') {
+    const what = t(outcome.extracted ? 'status.extracted' : 'status.completed')
+    return completedAt ? `${what} · ${date(completedAt * 1000)}` : what
+  }
   return t(`status.${state}`)
+}
+
+/** What went wrong, with the download or with what was to happen after it. */
+export function problem(item: Item): string | null {
+  const failure = item.info.error ?? item.info.outcome.problem
+  return failure && store.explain(failure)
 }

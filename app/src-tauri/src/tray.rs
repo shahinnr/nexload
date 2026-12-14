@@ -115,7 +115,7 @@ fn chosen(app: &AppHandle, event: MenuEvent) {
                 let backend = app.state::<Backend>();
                 let result = match id.as_str() {
                     "start_all" => backend.start_all().await,
-                    "pause_all" => backend.pause_all().await,
+                    "pause_all" => backend.engine.pause_all().await.map_err(Into::into),
                     other => {
                         let preset = other.strip_prefix("limit:").and_then(|n| n.parse().ok());
                         let Some(preset) = preset else { return };

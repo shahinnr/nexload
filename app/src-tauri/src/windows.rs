@@ -60,7 +60,9 @@ pub fn show_main(app: &AppHandle) {
 }
 
 fn create_main(app: &AppHandle, place: Option<Place>) -> tauri::Result<()> {
-    let window = builder(app, MAIN)
+    let window = builder(app, MAIN, true)
+        // The page takes care of dropped links.
+        .disable_drag_drop_handler()
         .inner_size(1080.0, 700.0)
         .min_inner_size(640.0, 420.0)
         .prevent_overflow()
@@ -93,10 +95,22 @@ fn create_main(app: &AppHandle, place: Option<Place>) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Opens the small window, which begins with the link in the clipboard.
 pub fn show_quick_add(app: &AppHandle) {
+    open_quick_add(app, true);
+}
+
+/// Like [`show_quick_add`], but the user goes on typing wherever they are.
+pub fn offer(app: &AppHandle) {
+    open_quick_add(app, false);
+}
+
+fn open_quick_add(app: &AppHandle, take_focus: bool) {
     if let Some(window) = app.get_webview_window(QUICK) {
         // It reads the clipboard when it opens, so start over.
-        focus(&window);
+        if take_focus {
+            focus(&window);
+        }
         if let Err(error) = window.emit_to(QUICK, "reopened", ()) {
             tracing::warn!(%error, "cannot refresh the small window");
         }
@@ -104,7 +118,7 @@ pub fn show_quick_add(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let result = builder(&app, QUICK)
+        let result = builder(&app, QUICK, take_focus)
             .inner_size(560.0, 232.0)
             .resizable(false)
             .always_on_top(true)
@@ -117,7 +131,11 @@ pub fn show_quick_add(app: &AppHandle) {
     });
 }
 
-fn builder<'a>(app: &'a AppHandle, label: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+fn builder<'a>(
+    app: &'a AppHandle,
+    label: &str,
+    take_focus: bool,
+) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
     let backend = app.state::<Backend>();
     let mica = native::has_mica();
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
@@ -131,9 +149,15 @@ fn builder<'a>(app: &'a AppHandle, label: &str) -> WebviewWindowBuilder<'a, taur
         .data_directory(backend.data_dir.join("webview"))
         // Shown when the page is there, so that no white rectangle flashes up.
         .visible(false)
-        .on_page_load(|window, payload| {
-            if payload.event() == PageLoadEvent::Finished {
+        .focused(take_focus)
+        .on_page_load(move |window, payload| {
+            if payload.event() != PageLoadEvent::Finished {
+                return;
+            }
+            if take_focus {
                 focus(&window);
+            } else if let Err(error) = window.show() {
+                tracing::warn!(%error, "cannot show the window");
             }
         });
     if mica {

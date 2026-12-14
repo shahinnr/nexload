@@ -5,15 +5,29 @@ use std::io;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, LocalFree, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, HWND, LPARAM, LRESULT, LUID, LocalFree, RECT, WPARAM,
+};
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 use windows_sys::Win32::Security::Cryptography::{
     CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
 };
+use windows_sys::Win32::Security::{
+    AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
+    SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
+};
+use windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Power::{
+    IsPwrHibernateAllowed, IsPwrSuspendAllowed, SetSuspendState,
+};
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW,
 };
+use windows_sys::Win32::System::Shutdown::{
+    EWX_POWEROFF, ExitWindowsEx, SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_APPLICATION,
+};
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_sys::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
@@ -64,6 +78,70 @@ pub fn system_is_persian() -> bool {
     let language = unsafe { GetUserDefaultUILanguage() };
     // The lower ten bits are the language, the others the country.
     language & 0x3ff == PERSIAN
+}
+
+/// Changes whenever somebody copies something.
+pub fn clipboard_version() -> u32 {
+    // SAFETY: no requirements.
+    unsafe { GetClipboardSequenceNumber() }
+}
+
+/// Whether this computer can sleep and hibernate.
+pub fn can_suspend() -> (bool, bool) {
+    // SAFETY: no requirements.
+    unsafe { (IsPwrSuspendAllowed() != 0, IsPwrHibernateAllowed() != 0) }
+}
+
+/// Lets the computer sleep or hibernate. Returns once it is awake again.
+pub fn suspend(hibernate: bool) -> io::Result<()> {
+    allow_shutdown()?;
+    // SAFETY: no requirements.
+    if unsafe { SetSuspendState(hibernate.into(), 0, 0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Turns the computer off. Programs with unsaved work can still object.
+pub fn shut_down() -> io::Result<()> {
+    allow_shutdown()?;
+    let reason = SHTDN_REASON_MAJOR_APPLICATION | SHTDN_REASON_FLAG_PLANNED;
+    // SAFETY: no requirements.
+    if unsafe { ExitWindowsEx(EWX_POWEROFF, reason) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Every user may shut the computer down, but a program must say that it wants to.
+fn allow_shutdown() -> io::Result<()> {
+    let mut token = null_mut();
+    let mut luid = LUID::default();
+    let access = TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY;
+    // SAFETY: all pointers are valid for the calls, and the token is closed below.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), access, &mut token) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let found = LookupPrivilegeValueW(null(), SE_SHUTDOWN_NAME, &mut luid);
+        let wanted = TOKEN_PRIVILEGES {
+            PrivilegeCount: 1,
+            Privileges: [LUID_AND_ATTRIBUTES {
+                Luid: luid,
+                Attributes: SE_PRIVILEGE_ENABLED,
+            }],
+        };
+        let done =
+            found != 0 && AdjustTokenPrivileges(token, 0, &wanted, 0, null_mut(), null_mut()) != 0;
+        // Also set when the call succeeds, if the user lacks the privilege.
+        let error = io::Error::last_os_error();
+        CloseHandle(token);
+        if done && error.raw_os_error() == Some(0) {
+            Ok(())
+        } else {
+            Err(error)
+        }
+    }
 }
 
 /// Shows an error when there is no window to show it in.

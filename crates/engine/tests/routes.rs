@@ -15,7 +15,9 @@ use tempfile::TempDir;
 use tokio::net::TcpSocket;
 use tokio::sync::broadcast::Receiver;
 use tokio::time::{sleep, timeout};
-use vela_engine::platform::{Date, InterfaceKind, NativePlatform, NetworkInterface, Platform};
+use vela_engine::platform::{
+    Date, DateTime, InterfaceKind, NativePlatform, NetworkInterface, Platform,
+};
 use vela_engine::{
     AddDownload, Addresses, DataCap, DnsSetting, Download, DownloadId, Engine, EngineConfig,
     ErrorKind, Event, MeteredRule, NetworkSettings, ProxySetting, Resolve, RetryPolicy, State,
@@ -94,11 +96,15 @@ impl Platform for FakePlatform {
     fn received_bytes(&self) -> Option<u64> {
         Some(self.foreign.load(Ordering::SeqCst))
     }
-    fn local_date(&self) -> Date {
-        Date {
-            year: 2026,
-            month: 1,
-            day: 1,
+    fn local_time(&self) -> DateTime {
+        DateTime {
+            date: Date {
+                year: 2026,
+                month: 1,
+                day: 1,
+            },
+            hour: 12,
+            minute: 0,
         }
     }
 }

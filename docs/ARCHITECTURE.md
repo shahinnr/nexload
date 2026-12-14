@@ -74,6 +74,36 @@ own connection needs more than a second to finish. The first copy to finish stop
 and one per metered interface. Received data passes them in pieces of 16 KB *before* it is
 recorded. Recording a whole read first, which can be 400 KB, made slow downloads jump.
 
+## Queues and schedules
+
+Every download belongs to one queue. Starting one in the app only says that it may run: its
+state becomes `waiting`, and `serve_queues` starts the first waiting downloads whenever there is
+room. "Start now" passes the queue by. The command line tool never calls `run_queues`, so for it
+nothing waits.
+
+- **A queue runs or is stopped.** Stopping it makes its active downloads wait again, at their
+  old places. The order is a number per download, so moving one changes one row.
+- **A schedule only reacts to its next time.** The engine remembers when it last decided about
+  a queue (`decided_at`) and follows the latest start or stop after that. So a queue that the
+  user starts by hand keeps running until its next planned time, and a start that was missed
+  because the computer was off is made up for as long as the stop has not passed either.
+- **After a crash**, downloads that were active come first again, as far as their queue allows.
+- **"When done" is only reported by the engine** (`QueueFinished`). The app acts on it once no
+  other queue has work left and the last file is scanned and unpacked. It counts down for a
+  minute in a window that can stop it, and looks again before it acts. Without a schedule the
+  choice applies once, because nobody wants the computer to shut down again next week.
+
+## Statistics
+
+The engine counts bytes per day, interface and server, and for each day how long data arrived,
+the fastest second, and the time saved. Nothing of this leaves the computer. Servers are
+counted without dates, so the list of servers does not say when something was downloaded.
+
+The time saved compares with a single connection as fast as the fastest one at that moment.
+For ten connections with 1 MB/s each, every second saves nine. This errs on the low side for
+servers that limit each connection, and says nothing if one connection is already enough,
+because the others are then slower.
+
 ## Where data comes from
 
 A connection follows a path: an address of the file (`source.rs`), one of the servers
@@ -212,6 +242,37 @@ so it is encrypted with DPAPI for the current user. Notifications need an ID reg
 `HKCU\Software\Classes\AppUserModelId`; the program does this at start. They appear only while
 the window is not in front.
 
+### After a download
+
+`after.rs` does what the user wants with a complete file, in this order: scan, unpack, delete
+the archive, open. What is still to do is saved with the download, so it continues after a
+restart. A problem here does not make the download fail; it is shown next to it.
+
+- **Scanning** runs `MpCmdRun.exe`. Its exit codes mean different things at different times, so
+  it also counts as a threat if the file is gone afterwards. Nothing else happens to that file.
+- **Unpacking** uses `archiveint.dll`, the copy of libarchive that Windows uses itself. It is
+  written in C and reads files from strangers, so it runs in a process of its own: our program
+  with another argument. It works in a temporary folder that gets its name at the end. Links in
+  archives are skipped, names are cleaned like those of downloads, the mark of the web is copied
+  to each file, and it stops before the disk is full.
+- **Opening a file** can only be chosen for a single download, never for all of them.
+
+### Links from elsewhere
+
+`links.rs` finds addresses in text; the page has no parser of its own, so its preview shows
+what will be downloaded. A text or pattern can stand for 10,000 links at most.
+
+Watching the clipboard is off at first. When on, the program compares a counter of Windows
+twice per second, and reads the clipboard only after a change. It offers a link only if it is
+the whole text and ends like a file of one of the categories. The small window then appears
+without taking the keyboard from the program in front. It asks the server for the name and size.
+
+### Categories
+
+Categories are settings, not a table: a name, file types and a folder. The page uses them to
+sort the list, and the engine gets them as plain rules from type to folder, applied once the
+final name is known. A category that the user picked is kept with the download.
+
 ## Decisions
 
 ### Sparse files instead of plain preallocation
@@ -271,5 +332,7 @@ versions the program does not start.
   a script names is tried.
 - "Playable" is an estimate: 2 percent of the file, plus the last 1 percent for MP4. An MP4
   index larger than that is not noticed.
+- Archives in several volumes are not unpacked.
+- A schedule needs the running program; it does not wake the computer.
 - Binding to a second real adapter was not verified on hardware, see
   [`TESTING.md`](TESTING.md).

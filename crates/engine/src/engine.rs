@@ -1,11 +1,11 @@
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustls::pki_types::CertificateDer;
-use tokio::sync::{Mutex, MutexGuard, broadcast, watch};
+use tokio::sync::{Mutex, MutexGuard, Notify, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::coordinator::LiveSettings;
@@ -14,10 +14,12 @@ use crate::http::{HttpClient, Route, Validators, parse_headers, parse_url};
 use crate::job::{Job, Outcome};
 use crate::limits::{ConnectionBudget, SpeedLimiter};
 use crate::network::Network;
-use crate::platform::Platform;
+use crate::platform::{Date, Platform};
 use crate::proxy::ProxySetting;
+use crate::queue::{MAIN_QUEUE, Queue, QueueId, QueueSettings, minutes};
 use crate::smart::SmartLimiter;
 use crate::source::Source;
+use crate::stats::{Collector, DayMeter, DayStatistics, Statistics};
 use crate::store::{NewDownload, Store};
 use crate::zip::{self, Located, Part, ZipEntry};
 use crate::{
@@ -116,6 +118,32 @@ pub struct AddDownload {
     pub checksum: Option<Checksum>,
     /// Fetch the beginning first, so that videos can be watched while downloading.
     pub sequential: bool,
+    /// `None` is the main queue.
+    pub queue: Option<QueueId>,
+    /// Replace an existing file instead of choosing another name.
+    pub overwrite: bool,
+    /// Let the [rules](Engine::set_folder_rules) choose the folder once the name is known.
+    /// `directory` is for files without a rule.
+    pub sort: bool,
+    /// Whatever the front end wants to remember about this download.
+    pub extra: Option<String>,
+}
+
+/// Where files of certain types go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FolderRule {
+    /// Without the dot.
+    pub extensions: Vec<String>,
+    pub directory: PathBuf,
+}
+
+impl FolderRule {
+    pub(crate) fn applies_to(&self, name: &str) -> bool {
+        Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| self.extensions.iter().any(|x| x.eq_ignore_ascii_case(e)))
+    }
 }
 
 /// What the server says about a file, before downloading it.
@@ -153,6 +181,22 @@ struct Inner {
     running: Mutex<HashMap<DownloadId, Running>>,
     secrets: Mutex<HashMap<DownloadId, Vec<(String, String)>>>,
     closing: AtomicBool,
+    /// Whether waiting downloads get started.
+    queues_on: AtomicBool,
+    /// Wakes the task that starts waiting downloads.
+    queues_changed: Arc<Notify>,
+    /// Downloads that ended by themselves since that task last looked.
+    ended: std::sync::Mutex<Vec<DownloadId>>,
+    folders: std::sync::Mutex<Arc<[FolderRule]>>,
+    stats: Arc<Collector>,
+    meter: std::sync::Mutex<DayMeter>,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // Lets the task end.
+        self.queues_changed.notify_one();
+    }
 }
 
 #[derive(Debug, Default)]
@@ -167,6 +211,8 @@ struct Running {
     cancel: CancellationToken,
     /// Cancelled once the download has ended and its state is saved.
     ended: CancellationToken,
+    /// Once stopped, go back to waiting instead of being paused.
+    wait_again: Arc<AtomicBool>,
     settings: watch::Sender<LiveSettings>,
     speed_limit: Arc<SpeedLimiter>,
 }
@@ -194,6 +240,7 @@ impl Engine {
         let store = Store::open(&config.database).await?;
         let network = Arc::new(Network::new(config.platform.clone(), &store).await?);
         let http = HttpClient::new(&config, resolver(&config, &network)?, network.clone())?;
+        let queues_changed = Arc::new(Notify::new());
         let inner = Arc::new(Inner {
             budget: ConnectionBudget::new(config.max_total.max(1), config.max_per_host),
             speed_limit: SpeedLimiter::new(config.speed_limit),
@@ -201,14 +248,21 @@ impl Engine {
             smart_limit: SpeedLimiter::new(None),
             config: Arc::new(config),
             store,
+            meter: std::sync::Mutex::new(DayMeter::new(Instant::now(), http.received())),
             http: Arc::new(http),
             network,
             events: broadcast::channel(1024).0,
             running: Mutex::default(),
             secrets: Mutex::default(),
             closing: AtomicBool::new(false),
+            queues_on: AtomicBool::new(false),
+            queues_changed: queues_changed.clone(),
+            ended: std::sync::Mutex::default(),
+            folders: std::sync::Mutex::new(Arc::new([])),
+            stats: Arc::default(),
         });
         tokio::spawn(keep_house(Arc::downgrade(&inner)));
+        tokio::spawn(serve_queues(Arc::downgrade(&inner), queues_changed));
         Ok(Self { inner })
     }
 
@@ -323,6 +377,8 @@ impl Engine {
                 directory: folder.unwrap_or_else(|| request.directory.clone()),
                 file_name,
                 checksum: None,
+                // Their place in the archive decides.
+                sort: false,
                 ..request.clone()
             };
             ids.push(self.add_part(request, Some((part, &source))).await?);
@@ -365,6 +421,10 @@ impl Engine {
                 mirrors: request.mirrors,
                 checksum: request.checksum,
                 sequential: request.sequential,
+                queue: request.queue.unwrap_or(MAIN_QUEUE),
+                overwrite: request.overwrite,
+                sort: request.sort,
+                extra: request.extra,
                 validators: part
                     .as_ref()
                     .map(|(_, source)| source.validators.clone())
@@ -388,10 +448,58 @@ impl Engine {
         self.inner.store.list().await
     }
 
+    /// Downloads that have the same address or lead to the same file, newest first.
+    pub async fn find_same(&self, url: &str, file: Option<&Path>) -> Result<Vec<Download>> {
+        let url = parse_url(url)?;
+        self.inner.store.find_same(url.as_str(), file).await
+    }
+
+    /// Where files go that were added with [`AddDownload::sort`]. The first rule that fits
+    /// counts.
+    pub fn set_folder_rules(&self, rules: Vec<FolderRule>) {
+        *lock(&self.inner.folders) = rules.into();
+    }
+
+    /// Replaces what the front end remembers about a download.
+    pub async fn set_extra(&self, id: DownloadId, extra: Option<String>) -> Result<()> {
+        self.inner.store.set_extra(id, extra).await
+    }
+
     /// Starts or resumes a download. Does nothing if it is already active.
+    ///
+    /// Once [queues are in use](Self::run_queues), the download may have to wait first.
     pub async fn start(&self, id: DownloadId) -> Result<()> {
         let mut running = self.inner.running.lock().await;
+        self.start_or_wait(&mut running, id).await
+    }
+
+    /// Starts a download immediately, whatever its queue says.
+    pub async fn start_now(&self, id: DownloadId) -> Result<()> {
+        let mut running = self.inner.running.lock().await;
         self.start_locked(&mut running, id).await
+    }
+
+    async fn start_or_wait(
+        &self,
+        running: &mut HashMap<DownloadId, Running>,
+        id: DownloadId,
+    ) -> Result<()> {
+        let inner = &self.inner;
+        if !inner.queues_on.load(Ordering::SeqCst) {
+            return self.start_locked(running, id).await;
+        }
+        if running.contains_key(&id) {
+            return Ok(());
+        }
+        match inner.store.get(id).await?.state {
+            State::Waiting => Ok(()),
+            State::Completed => Err(already_complete()),
+            _ => {
+                inner.change_state(id, State::Waiting, None).await?;
+                inner.queues_changed.notify_one();
+                Ok(())
+            }
+        }
     }
 
     async fn start_locked(
@@ -411,10 +519,7 @@ impl Engine {
         }
         let record = inner.store.get(id).await?;
         if record.state == State::Completed {
-            return Err(Error::new(
-                ErrorKind::InvalidState,
-                "the download is already complete",
-            ));
+            return Err(already_complete());
         }
         let mut headers = record.headers;
         if let Some(secret) = inner.secrets.lock().await.get(&id) {
@@ -432,6 +537,7 @@ impl Engine {
         let handle = Running {
             cancel: CancellationToken::new(),
             ended: CancellationToken::new(),
+            wait_again: Arc::default(),
             settings,
             speed_limit: speed_limit.clone(),
         };
@@ -452,6 +558,8 @@ impl Engine {
                 inner.speed_limit.clone(),
                 inner.smart_limit.clone(),
             ],
+            folders: lock(&inner.folders).clone(),
+            stats: inner.stats.clone(),
         };
         let inner = inner.clone();
         tokio::spawn(async move {
@@ -465,6 +573,9 @@ impl Engine {
             };
             let (state, error) = match result {
                 Ok(Outcome::Completed) => (State::Completed, None),
+                Ok(Outcome::Paused) if handle.wait_again.load(Ordering::SeqCst) => {
+                    (State::Waiting, None)
+                }
                 Ok(Outcome::Paused) => (State::Paused, None),
                 // Nothing went wrong; the user's own rules say to stop here.
                 Err(error)
@@ -491,15 +602,38 @@ impl Engine {
             running.remove(&id);
             drop(running);
             handle.ended.cancel();
+            if matches!(state, State::Completed | State::Failed) {
+                lock(&inner.ended).push(id);
+            }
+            inner.queues_changed.notify_one();
         });
         Ok(())
     }
 
     /// Stops a download, keeping its progress. Returns once the progress is saved.
     pub async fn pause(&self, id: DownloadId) -> Result<()> {
-        drop(self.stop(id).await);
+        let _stopped = self.stop(id).await;
         // Reports unknown downloads.
-        self.inner.store.get(id).await.map(drop)
+        if self.inner.store.get(id).await?.state == State::Waiting {
+            self.inner.change_state(id, State::Paused, None).await?;
+        }
+        Ok(())
+    }
+
+    /// Stops all downloads, and those that would take their place.
+    pub async fn pause_all(&self) -> Result<()> {
+        let running = self.inner.running.lock().await;
+        for queue in self.inner.store.queues().await? {
+            if queue.running {
+                for id in self.inner.store.in_queue(queue.id, State::Waiting).await? {
+                    self.inner.change_state(id, State::Paused, None).await?;
+                }
+            }
+        }
+        let handles: Vec<Running> = running.values().cloned().collect();
+        drop(running);
+        stop_together(&handles).await;
+        Ok(())
     }
 
     /// Stops a download if it is active, and returns the lock that keeps it stopped.
@@ -542,7 +676,7 @@ impl Engine {
         }
         self.inner.store.save_prepared(&record, Vec::new()).await?;
         self.inner.change_state(id, State::Queued, None).await?;
-        self.start_locked(&mut running, id).await
+        self.start_or_wait(&mut running, id).await
     }
 
     /// Gives a download whose link expired a new address for the same file, and continues
@@ -564,10 +698,7 @@ impl Engine {
         let mut running = self.stop(id).await;
         let mut record = inner.store.get(id).await?;
         if record.state == State::Completed {
-            return Err(Error::new(
-                ErrorKind::InvalidState,
-                "the download is already complete",
-            ));
+            return Err(already_complete());
         }
         let host = remote.url.host_str().unwrap_or_default().to_owned();
         if record.validated_host.as_deref() != Some(host.as_str()) {
@@ -590,7 +721,212 @@ impl Engine {
             .set_address(id, url, &public, validators, host)
             .await?;
         inner.secrets.lock().await.insert(id, secret);
-        self.start_locked(&mut running, id).await
+        self.start_or_wait(&mut running, id).await
+    }
+
+    /// From now on queues decide when downloads start: [`start`](Self::start) only makes
+    /// them wait, and those that were waiting when the program last ended continue. So do
+    /// the downloads in `resume`, as far as they are paused.
+    pub async fn run_queues(&self, resume: &[DownloadId]) -> Result<()> {
+        // Queues may have missed their time while the program was not running.
+        self.follow_schedules(self.inner.now()).await?;
+        let _running = self.inner.running.lock().await;
+        for &id in resume {
+            match self.inner.store.get(id).await {
+                Ok(d) if d.state == State::Paused => {
+                    self.inner.change_state(id, State::Waiting, None).await?;
+                }
+                Ok(_) => {}
+                Err(error) if error.kind == ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        self.inner.queues_on.store(true, Ordering::SeqCst);
+        self.inner.queues_changed.notify_one();
+        Ok(())
+    }
+
+    /// All queues, the main queue first.
+    pub async fn queues(&self) -> Result<Vec<Queue>> {
+        self.inner.store.queues().await
+    }
+
+    /// Adds a queue. It runs unless it has a schedule that says otherwise.
+    pub async fn add_queue(&self, settings: QueueSettings) -> Result<QueueId> {
+        settings.check(None)?;
+        let runs = settings.schedule.runs_at(self.inner.now()).unwrap_or(true);
+        let id = self.inner.store.add_queue(settings).await?;
+        self.inner.decide(id, runs).await?;
+        Ok(id)
+    }
+
+    /// Changes a queue. A new schedule takes effect immediately.
+    pub async fn change_queue(&self, id: QueueId, settings: QueueSettings) -> Result<()> {
+        settings.check(Some(id))?;
+        let before = self.queue(id).await?;
+        let schedule = settings.schedule;
+        self.inner.store.change_queue(id, settings).await?;
+        if schedule != before.settings.schedule {
+            match schedule.runs_at(self.inner.now()).unwrap_or(true) {
+                true => self.begin_queue(id, false).await?,
+                false => self.stop_queue(id).await?,
+            }
+        }
+        // There may be room for more downloads now.
+        self.inner.queues_changed.notify_one();
+        let _ = self.inner.events.send(Event::QueuesChanged);
+        Ok(())
+    }
+
+    /// Deletes a queue. Its downloads move to the main queue.
+    pub async fn remove_queue(&self, id: QueueId) -> Result<()> {
+        if id == MAIN_QUEUE {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "the main queue cannot be removed",
+            ));
+        }
+        self.inner.store.remove_queue(id).await?;
+        self.inner.queues_changed.notify_one();
+        let _ = self.inner.events.send(Event::QueuesChanged);
+        Ok(())
+    }
+
+    async fn queue(&self, id: QueueId) -> Result<Queue> {
+        let queues = self.inner.store.queues().await?;
+        queues
+            .into_iter()
+            .find(|q| q.id == id)
+            .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("there is no queue {id}")))
+    }
+
+    /// Lets a queue run, including its downloads that are paused or were never started.
+    pub async fn start_queue(&self, id: QueueId) -> Result<()> {
+        self.begin_queue(id, true).await
+    }
+
+    /// What somebody paused stays paused when the schedule starts a queue.
+    async fn begin_queue(&self, id: QueueId, also_paused: bool) -> Result<()> {
+        let inner = &self.inner;
+        let _running = inner.running.lock().await;
+        inner.decide(id, true).await?;
+        for state in [State::Queued, State::Paused] {
+            if state == State::Queued || also_paused {
+                for id in inner.store.in_queue(id, state).await? {
+                    inner.change_state(id, State::Waiting, None).await?;
+                }
+            }
+        }
+        inner.queues_changed.notify_one();
+        Ok(())
+    }
+
+    /// Stops a queue. Its active downloads wait until it is started again.
+    pub async fn stop_queue(&self, id: QueueId) -> Result<()> {
+        let inner = &self.inner;
+        let running = inner.running.lock().await;
+        inner.decide(id, false).await?;
+        let mut handles = Vec::new();
+        for id in inner.store.in_queue(id, State::Active).await? {
+            if let Some(handle) = running.get(&id) {
+                handle.wait_again.store(true, Ordering::SeqCst);
+                handles.push(handle.clone());
+            }
+        }
+        drop(running);
+        stop_together(&handles).await;
+        Ok(())
+    }
+
+    /// Moves a download to another queue. If it is active, it goes on.
+    pub async fn set_queue(&self, id: DownloadId, queue: QueueId) -> Result<()> {
+        self.inner.store.set_queue(id, queue).await?;
+        self.inner.queues_changed.notify_one();
+        Ok(())
+    }
+
+    /// Makes a download the first or the last of all that wait.
+    pub async fn set_place(&self, id: DownloadId, first: bool) -> Result<()> {
+        self.inner.store.set_place(id, first).await
+    }
+
+    /// Starts waiting downloads where there is room, and notices queues that are done.
+    async fn fill_queues(&self) -> Result<()> {
+        let inner = &self.inner;
+        if !inner.queues_on.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        let mut running = inner.running.lock().await;
+        let queues = inner.store.queues().await?;
+        for queue in queues.iter().filter(|q| q.running) {
+            let active = inner.store.in_queue(queue.id, State::Active).await?.len();
+            let room = (queue.settings.max_active as usize).saturating_sub(active);
+            if room == 0 {
+                continue;
+            }
+            let waiting = inner.store.in_queue(queue.id, State::Waiting).await?;
+            for id in waiting.into_iter().take(room) {
+                if let Err(error) = self.start_locked(&mut running, id).await {
+                    if inner.closing.load(Ordering::SeqCst) {
+                        return Ok(());
+                    }
+                    tracing::error!(id, %error, "cannot start a waiting download");
+                    inner.change_state(id, State::Failed, Some(error)).await?;
+                }
+            }
+        }
+
+        let mut ended = HashSet::new();
+        let ids = std::mem::take(&mut *lock(&inner.ended));
+        for id in ids {
+            // It may have been removed from the list already.
+            if let Ok(download) = inner.store.get(id).await {
+                ended.insert(download.queue);
+            }
+        }
+        for queue in queues.iter().filter(|q| ended.contains(&q.id)) {
+            let busy = inner.store.in_queue(queue.id, State::Active).await?.len()
+                + inner.store.in_queue(queue.id, State::Waiting).await?.len();
+            if busy > 0 {
+                continue;
+            }
+            tracing::info!(queue = queue.id, "queue finished");
+            if queue.running && queue.settings.schedule.start.is_some() {
+                // What is added from now on waits for the next planned start.
+                inner.decide(queue.id, false).await?;
+            }
+            let _ = inner.events.send(Event::QueueFinished {
+                queue: queue.id,
+                when_done: queue.settings.when_done,
+            });
+        }
+        Ok(())
+    }
+
+    /// Starts and stops queues whose time has come, also if that was while the computer
+    /// slept or the program was not running.
+    async fn follow_schedules(&self, now: i64) -> Result<()> {
+        for queue in self.inner.store.queues().await? {
+            match queue.settings.schedule.latest(now) {
+                Some((at, start)) if at > queue.decided_at => {
+                    tracing::info!(queue = queue.id, start, "following the schedule");
+                    if start {
+                        self.begin_queue(queue.id, false).await?;
+                    } else {
+                        self.stop_queue(queue.id).await?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Figures about downloads since a day, with the given number of servers.
+    pub async fn statistics(&self, since: Date, hosts: u32) -> Result<Statistics> {
+        self.inner.save_statistics().await?;
+        self.inner.network.save(&self.inner.store).await?;
+        self.inner.store.statistics(since, hosts).await
     }
 
     /// Adds another address of the same file, immediately if the download is active.
@@ -711,14 +1047,40 @@ impl Engine {
     pub async fn shutdown(&self) {
         self.inner.closing.store(true, Ordering::SeqCst);
         let handles: Vec<Running> = self.inner.running.lock().await.values().cloned().collect();
-        for handle in &handles {
-            handle.cancel.cancel();
+        stop_together(&handles).await;
+        self.inner.save_counts().await;
+    }
+}
+
+async fn stop_together(handles: &[Running]) {
+    for handle in handles {
+        handle.cancel.cancel();
+    }
+    for handle in handles {
+        handle.ended.cancelled().await;
+    }
+}
+
+fn already_complete() -> Error {
+    Error::new(ErrorKind::InvalidState, "the download is already complete")
+}
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Starts waiting downloads whenever something changed. Ends together with the engine.
+async fn serve_queues(inner: Weak<Inner>, changed: Arc<Notify>) {
+    loop {
+        changed.notified().await;
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        if inner.closing.load(Ordering::SeqCst) {
+            return;
         }
-        for handle in &handles {
-            handle.ended.cancelled().await;
-        }
-        if let Err(error) = self.inner.network.save(&self.inner.store).await {
-            tracing::error!(%error, "cannot save the traffic counts");
+        if let Err(error) = (Engine { inner }).fill_queues().await {
+            tracing::error!(%error, "cannot start waiting downloads");
         }
     }
 }
@@ -740,6 +1102,7 @@ fn resolver(config: &EngineConfig, network: &Arc<Network>) -> Result<Arc<CachedR
 
 /// Regular background work. Ends together with the engine.
 async fn keep_house(inner: Weak<Inner>) {
+    let mut last_minute = 0;
     for second in 1u64.. {
         tokio::time::sleep(Duration::from_secs(1)).await;
         let Some(inner) = inner.upgrade() else {
@@ -749,6 +1112,7 @@ async fn keep_house(inner: Weak<Inner>) {
             return;
         }
         inner.adjust_to_others().await;
+        lock(&inner.meter).update(Instant::now(), inner.http.received());
         if second % NETWORK_REFRESH == 0 {
             let network = inner.network.clone();
             let refreshed = tokio::task::spawn_blocking(move || network.refresh());
@@ -756,17 +1120,56 @@ async fn keep_house(inner: Weak<Inner>) {
                 tracing::error!(%error, "looking for network interfaces crashed");
             }
         }
-        if second % TRAFFIC_SAVE == 0
-            && let Err(error) = inner.network.save(&inner.store).await
-        {
-            tracing::error!(%error, "cannot save the traffic counts");
+        if second % TRAFFIC_SAVE == 0 {
+            inner.save_counts().await;
+        }
+        let minute = inner.now();
+        if minute != last_minute && inner.queues_on.load(Ordering::SeqCst) {
+            last_minute = minute;
+            if let Err(error) = (Engine { inner }).follow_schedules(minute).await {
+                tracing::error!(%error, "cannot follow the schedules");
+            }
         }
     }
 }
 
 impl Inner {
     fn lock_smart(&self) -> std::sync::MutexGuard<'_, Option<Smart>> {
-        self.smart.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.smart)
+    }
+
+    fn now(&self) -> i64 {
+        minutes(self.config.platform.local_time())
+    }
+
+    /// Lets a queue run or not, until the next planned start or stop.
+    async fn decide(&self, queue: QueueId, running: bool) -> Result<()> {
+        self.store.set_running(queue, running, self.now()).await?;
+        let _ = self.events.send(Event::QueuesChanged);
+        Ok(())
+    }
+
+    async fn save_counts(&self) {
+        if let Err(error) = self.network.save(&self.store).await {
+            tracing::error!(%error, "cannot save the traffic counts");
+        }
+        if let Err(error) = self.save_statistics().await {
+            tracing::error!(%error, "cannot save the statistics");
+        }
+    }
+
+    async fn save_statistics(&self) -> Result<()> {
+        let day = {
+            let mut meter = lock(&self.meter);
+            meter.update(Instant::now(), self.http.received());
+            meter.take(self.stats.take_saved())
+        };
+        let hosts = self.stats.take_hosts();
+        if day == DayStatistics::default() && hosts.is_empty() {
+            return Ok(());
+        }
+        let today = self.config.platform.local_time().date;
+        self.store.add_statistics(today, day, hosts).await
     }
 
     /// One step of smart mode, once per second.

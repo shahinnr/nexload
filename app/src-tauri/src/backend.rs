@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{PoisonError, RwLock};
+use std::sync::{Mutex, PoisonError, RwLock};
 
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
@@ -11,8 +11,9 @@ use vela_engine::{DownloadId, Engine, State};
 
 use crate::error::{UiError, UiResult};
 use crate::hub::Hub;
+use crate::power::Power;
 use crate::settings::Settings;
-use crate::{native, tray, windows};
+use crate::{after, clipboard, native, tray, windows};
 
 /// Name under which the active downloads are saved.
 const ACTIVE: &str = "active";
@@ -25,6 +26,9 @@ pub struct Backend {
     /// Changing settings is done by one at a time.
     changing: tokio::sync::Mutex<()>,
     closing: AtomicBool,
+    pub power: Power,
+    /// Present while copied links are watched for.
+    clipboard: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
 impl Backend {
@@ -36,6 +40,8 @@ impl Backend {
             settings: RwLock::new(settings),
             changing: tokio::sync::Mutex::default(),
             closing: AtomicBool::new(false),
+            power: Power::default(),
+            clipboard: Mutex::default(),
         }
     }
 
@@ -79,7 +85,22 @@ impl Backend {
             }
         }
         tray::refresh(app);
+        self.watch_clipboard(app);
         app.emit("settings", &new).map_err(UiError::internal)
+    }
+
+    /// Starts or stops looking for copied links, as the settings say.
+    pub fn watch_clipboard(&self, app: &AppHandle) {
+        let wanted = self.settings().watch_clipboard;
+        let mut task = self
+            .clipboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if wanted && task.is_none() {
+            *task = Some(tauri::async_runtime::spawn(clipboard::watch(app.clone())));
+        } else if !wanted && let Some(task) = task.take() {
+            task.abort();
+        }
     }
 
     /// Starts everything that is paused or was never started.
@@ -92,26 +113,16 @@ impl Backend {
         Ok(())
     }
 
-    pub async fn pause_all(&self) -> UiResult<()> {
-        let mut tasks = Vec::new();
-        for download in self.engine.list().await? {
-            if download.state == State::Active {
-                let engine = self.engine.clone();
-                tasks.push(tokio::spawn(async move { engine.pause(download.id).await }));
-            }
-        }
-        for task in tasks {
-            task.await.map_err(UiError::internal)??;
-        }
-        Ok(())
-    }
-
+    /// Takes all completed downloads off the list. Their files stay.
     pub async fn open_file(&self, app: &AppHandle, id: DownloadId) -> UiResult<()> {
         let download = self.engine.get(id).await?;
-        let path = download
+        let file = download
             .path()
-            .filter(|p| download.state == State::Completed && p.is_file())
-            .ok_or_else(missing)?;
+            .filter(|p| download.state == State::Completed && p.is_file());
+        let Some(path) = file else {
+            // An archive may be gone because its content is there.
+            return after::open_extracted(app, &download).unwrap_or_else(|| Err(missing()));
+        };
         // Windows itself warns about programs, because the file is marked as downloaded.
         app.opener()
             .open_path(path.to_string_lossy(), None::<&str>)
@@ -121,6 +132,9 @@ impl Backend {
     /// Shows the file in its folder, or just the folder while there is no file.
     pub async fn open_folder(&self, app: &AppHandle, id: DownloadId) -> UiResult<()> {
         let download = self.engine.get(id).await?;
+        if let Some(opened) = after::open_extracted(app, &download) {
+            return opened;
+        }
         let opener = app.opener();
         match download.path().filter(|p| p.is_file()) {
             Some(path) => opener.reveal_item_in_dir(path),
@@ -166,21 +180,40 @@ impl Backend {
         });
     }
 
-    /// Continues what was active when the program ended.
-    pub async fn resume(&self) {
+    /// Lets go of downloads that were waiting for their turn.
+    async fn forget_waiting(&self) -> UiResult<()> {
+        let queues = self.engine.queues().await?;
+        for download in self.engine.list().await? {
+            // Those in a stopped queue wait for its time, which is another matter.
+            let running = queues.iter().any(|q| q.id == download.queue && q.running);
+            if download.state == State::Waiting && running {
+                self.engine.pause(download.id).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets the queues run, and continues what was active when the program ended if the
+    /// user wants that.
+    pub async fn run_queues(&self) -> UiResult<()> {
+        let resume = if self.settings().resume_on_start {
+            self.saved_active().await
+        } else {
+            self.forget_waiting().await?;
+            Vec::new()
+        };
+        Ok(self.engine.run_queues(&resume).await?)
+    }
+
+    async fn saved_active(&self) -> Vec<DownloadId> {
         let saved = match self.engine.setting(ACTIVE).await {
             Ok(saved) => saved.unwrap_or_default(),
             Err(error) => {
                 tracing::error!(%error, "cannot read the list of active downloads");
-                return;
+                return Vec::new();
             }
         };
-        let ids: Vec<DownloadId> = serde_json::from_str(&saved).unwrap_or_default();
-        for id in ids {
-            if let Err(error) = self.engine.start(id).await {
-                tracing::warn!(id, %error, "cannot continue a download");
-            }
-        }
+        serde_json::from_str(&saved).unwrap_or_default()
     }
 
     pub async fn shutdown(&self) {

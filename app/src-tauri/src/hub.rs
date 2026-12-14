@@ -4,6 +4,7 @@
 //! page would cost more than the downloads themselves, so everything that happened within
 //! a tenth of a second travels as one [`Update`].
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -14,9 +15,11 @@ use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::{Instant, MissedTickBehavior, interval};
 use vela_engine::{
-    Download, DownloadId, Engine, Error, ErrorKind, Event, Progress, SegmentProgress, State,
-    filename,
+    Download, DownloadId, Engine, Error, ErrorKind, Event, Progress, QueueId, SegmentProgress,
+    State, WhenDone, filename,
 };
+
+use crate::after::{Extra, Outcome, Problem};
 
 const TICK: Duration = Duration::from_millis(100);
 /// Seconds of speed history to keep per download.
@@ -43,21 +46,36 @@ pub struct DownloadView {
     pub connections: Option<u32>,
     pub speed_limit: Option<u64>,
     pub sequential: bool,
+    pub queue: QueueId,
+    /// Downloads with smaller numbers start first.
+    pub position: i64,
+    /// Only if the user chose one; otherwise the rules decide.
+    pub category: Option<String>,
+    pub outcome: Outcome,
     pub created_at: i64,
     pub completed_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ErrorView {
-    pub kind: &'static str,
+    pub kind: Cow<'static, str>,
     pub message: String,
 }
 
 impl From<&Error> for ErrorView {
     fn from(error: &Error) -> Self {
         Self {
-            kind: error.kind.as_str(),
+            kind: error.kind.as_str().into(),
             message: error.message.clone(),
+        }
+    }
+}
+
+impl From<&Problem> for ErrorView {
+    fn from(problem: &Problem) -> Self {
+        Self {
+            kind: problem.kind.clone().into(),
+            message: problem.message.clone(),
         }
     }
 }
@@ -70,6 +88,9 @@ pub enum Activity {
     /// Nothing arrives at the moment, and at least one connection is trying again.
     Retrying,
     Verifying,
+    /// The download is complete, but something is still being done with the file.
+    Scanning,
+    Extracting,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -150,6 +171,9 @@ pub trait Listener: Send + Sync + 'static {
     fn finished(&self, download: &DownloadView);
     /// The set of active downloads changed.
     fn active(&self, ids: Vec<DownloadId>);
+    fn queues_changed(&self);
+    /// Comes after `finished` for all downloads of the queue.
+    fn queue_finished(&self, queue: QueueId, when_done: WhenDone);
 }
 
 #[derive(Debug, Default)]
@@ -172,6 +196,10 @@ struct Memory {
     unsent_log: Vec<LogEntry>,
     lagged: bool,
     active_changed: bool,
+    queues_changed: bool,
+    finished_queues: Vec<(QueueId, WhenDone)>,
+    /// Finished downloads that something is being done with.
+    work: HashMap<DownloadId, Option<Activity>>,
 }
 
 #[derive(Debug, Clone)]
@@ -180,6 +208,7 @@ pub struct Hub {
     memory: Arc<Mutex<Memory>>,
     /// Wakes `run`, which sleeps while nothing is being downloaded.
     wake: Arc<Notify>,
+    work_ended: Arc<Notify>,
 }
 
 /// What the detail panel needs when it opens.
@@ -209,6 +238,7 @@ impl Hub {
         let hub = Self {
             memory: Arc::default(),
             wake: Arc::default(),
+            work_ended: Arc::default(),
             engine,
         };
         let events = hub.engine.subscribe();
@@ -249,8 +279,51 @@ impl Hub {
         self.wake.notify_one();
     }
 
+    /// Something is going to be done with a finished file.
+    pub fn begin_work(&self, id: DownloadId) {
+        self.lock().work.insert(id, None);
+    }
+
+    pub fn show_work(&self, id: DownloadId, activity: Activity) {
+        self.lock().work.insert(id, Some(activity));
+        self.touch(id);
+    }
+
+    pub fn end_work(&self, id: DownloadId) {
+        self.lock().work.remove(&id);
+        self.work_ended.notify_waiters();
+        self.touch(id);
+    }
+
+    /// Waits until nothing is being done with finished files.
+    pub async fn work_done(&self) {
+        loop {
+            let ended = self.work_ended.notified();
+            tokio::pin!(ended);
+            // Listens before looking, so that nothing is missed in between.
+            ended.as_mut().enable();
+            if self.lock().work.is_empty() {
+                return;
+            }
+            ended.await;
+        }
+    }
+
+    pub fn log(&self, id: DownloadId, what: &'static str, subject: Option<String>) {
+        self.lock().log(id, what, subject, None);
+        self.wake.notify_one();
+    }
+
+    pub fn log_problem(&self, id: DownloadId, problem: &Problem) {
+        let view = ErrorView::from(problem);
+        self.lock().log(id, "problem", None, Some(view));
+        self.wake.notify_one();
+    }
+
     pub fn view(&self, download: Download) -> DownloadView {
+        let extra = Extra::of(&download);
         let memory = self.lock();
+        let work = memory.work.get(&download.id).copied().flatten();
         let live = memory.active.get(&download.id);
         let name = download.file_name.clone().unwrap_or_else(|| {
             url::Url::parse(&download.url).map_or_else(
@@ -270,13 +343,17 @@ impl Hub {
             directory: download.directory.display().to_string(),
             state: download.state,
             error: download.error.as_ref().map(ErrorView::from),
-            activity: live.and_then(|l| l.activity),
+            activity: live.and_then(|l| l.activity).or(work),
             total,
             downloaded: progress.map_or(download.downloaded, |p| p.downloaded),
             resumable: download.resumable,
             connections: download.connections,
             speed_limit: download.speed_limit,
             sequential: download.sequential,
+            queue: download.queue,
+            position: download.position,
+            category: extra.category,
+            outcome: extra.outcome,
             created_at: download.created_at,
             completed_at: download.completed_at,
         }
@@ -316,7 +393,7 @@ impl Hub {
     }
 
     async fn flush(&self, second: bool, listener: &dyn Listener) {
-        let (mut update, changed, finished, active) = {
+        let (mut update, changed, finished, active, queues, finished_queues) = {
             let mut memory = self.lock();
             let update = Update {
                 reload: std::mem::take(&mut memory.lagged),
@@ -336,8 +413,13 @@ impl Hub {
                 std::mem::take(&mut memory.finished),
                 std::mem::take(&mut memory.active_changed)
                     .then(|| memory.active.keys().copied().collect::<Vec<_>>()),
+                std::mem::take(&mut memory.queues_changed),
+                std::mem::take(&mut memory.finished_queues),
             )
         };
+        if queues {
+            listener.queues_changed();
+        }
         if let Some(active) = active {
             listener.active(active);
         }
@@ -351,6 +433,9 @@ impl Hub {
         }
         for view in update.changed.iter().filter(|v| finished.contains(&v.id)) {
             listener.finished(view);
+        }
+        for (queue, when_done) in finished_queues {
+            listener.queue_finished(queue, when_done);
         }
         if !update.is_empty() {
             listener.update(&update);
@@ -383,12 +468,13 @@ impl Memory {
                 }
                 let what = match state {
                     State::Queued => "queued",
+                    State::Waiting => "waiting",
                     State::Active => "started",
                     State::Paused => "paused",
                     State::Completed => "completed",
                     State::Failed => "failed",
                 };
-                self.log(id, what, None, error.as_ref());
+                self.log(id, what, None, error.as_ref().map(ErrorView::from));
             }
             Event::Progress(progress) => {
                 let id = progress.id;
@@ -408,7 +494,7 @@ impl Memory {
                 if self.active.get(&id).is_some_and(quiet) {
                     self.set_activity(id, Activity::Retrying);
                 }
-                self.log(id, "retrying", None, Some(&error));
+                self.log(id, "retrying", None, Some((&error).into()));
             }
             Event::WaitingForNetwork { id } => {
                 // Repeated every few seconds while offline.
@@ -418,13 +504,20 @@ impl Memory {
             }
             Event::Restarted { id } => self.log(id, "restarted", None, None),
             Event::SourceDropped { id, url, error } => {
-                self.log(id, "source_dropped", Some(url), Some(&error));
+                self.log(id, "source_dropped", Some(url), Some((&error).into()));
             }
             Event::InterfaceDropped {
                 id,
                 interface,
                 error,
-            } => self.log(id, "interface_dropped", Some(interface), Some(&error)),
+            } => {
+                let error = Some((&error).into());
+                self.log(id, "interface_dropped", Some(interface), error);
+            }
+            Event::QueuesChanged => self.queues_changed = true,
+            Event::QueueFinished { queue, when_done } => {
+                self.finished_queues.push((queue, when_done));
+            }
             Event::Verifying { id } => {
                 self.set_activity(id, Activity::Verifying);
                 self.log(id, "verifying", None, None);
@@ -450,13 +543,13 @@ impl Memory {
         id: DownloadId,
         what: &'static str,
         subject: Option<String>,
-        error: Option<&Error>,
+        error: Option<ErrorView>,
     ) {
         let entry = LogEntry {
             time: now(),
             what,
             subject,
-            error: error.map(ErrorView::from),
+            error,
         };
         if self.watched == Some(id) {
             self.unsent_log.push(entry.clone());

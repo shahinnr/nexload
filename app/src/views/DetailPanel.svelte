@@ -15,6 +15,7 @@
   import Select from '../ui/Select.svelte'
   import Switch from '../ui/Switch.svelte'
   import FailureNote from './FailureNote.svelte'
+  import QueueSelect from './QueueSelect.svelte'
   import SegmentMap from './SegmentMap.svelte'
   import SpeedGraph from './SpeedGraph.svelte'
   import { amount, status, tone } from './status'
@@ -73,12 +74,18 @@
         <span>{amount(item)}</span>
         {#if item.fraction !== null && !complete}<span>{percent(item.fraction)}</span>{/if}
       </div>
-      <div class="flex gap-2">
+      {#if !item.active}<p class="text-sm text-muted">{status(item)}</p>{/if}
+      <div class="flex flex-wrap gap-2">
         {#if complete}
           <Button kind="primary" onclick={() => store.run(() => api.openFile(info.id))}>
             <ExternalLink size={15} aria-hidden />{t('action.open')}
           </Button>
-        {:else if item.active}
+        {:else if item.busy}
+          {#if info.state === 'waiting'}
+            <Button kind="primary" onclick={() => store.run(() => api.startNow([info.id]))}>
+              <Play size={15} aria-hidden />{t('action.startNow')}
+            </Button>
+          {/if}
           <Button onclick={() => store.run(() => api.pause([info.id]))}>
             <Pause size={15} aria-hidden />{t('action.pause')}
           </Button>
@@ -114,6 +121,8 @@
       </FailureNote>
     {/if}
 
+    {#if info.outcome.problem}<FailureNote failure={info.outcome.problem} mild />{/if}
+
     {#if details}
       {#if item.active || details.speeds.length}
         <section>
@@ -144,7 +153,7 @@
             connections={item.connections}
             {complete}
           />
-          {#if details.playable && !complete && (item.type === 'video' || item.type === 'music')}
+          {#if details.playable && !complete && ['video', 'music'].includes(item.category)}
             <p class="mt-2 text-sm text-good">{t('detail.playable')}</p>
           {/if}
         </section>
@@ -167,6 +176,19 @@
       {#if !complete}
         <section class="space-y-3">
           {@render heading(t('detail.options'))}
+          {#if store.queues.length > 1}
+            <Field label={t('add.queue')} inline>
+              {#snippet children(id)}
+                <div class="w-32 shrink-0">
+                  <QueueSelect
+                    {id}
+                    value={info.queue}
+                    onchange={(queue) => store.run(() => api.setQueue([info.id], queue))}
+                  />
+                </div>
+              {/snippet}
+            </Field>
+          {/if}
           <Field label={t('detail.connections')} inline>
             {#snippet children(id)}
               <Select
@@ -255,7 +277,9 @@
         </div>
         <div>
           {@render heading(t('detail.folder'))}
-          <p dir="ltr" class="selectable text-start break-all">{info.directory}</p>
+          <p dir="ltr" class="selectable text-start break-all">
+            {info.outcome.extracted ?? info.directory}
+          </p>
         </div>
         <div class="flex gap-8">
           <div>

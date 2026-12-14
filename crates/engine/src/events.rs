@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use crate::{DownloadId, Error, SegmentProgress, State};
+use crate::{DownloadId, Error, QueueId, SegmentProgress, State, WhenDone};
 
 /// Something a front end may want to show. Subscribe with [`crate::Engine::subscribe`].
 #[derive(Debug, Clone)]
@@ -53,6 +53,14 @@ pub enum Event {
     /// All data has arrived and is being compared with the expected checksum.
     Verifying {
         id: DownloadId,
+    },
+    /// A queue was added, changed, removed, started or stopped.
+    QueuesChanged,
+    /// The last download of a queue ended, and none is waiting. Not sent when downloads
+    /// were only paused or removed.
+    QueueFinished {
+        queue: QueueId,
+        when_done: WhenDone,
     },
 }
 

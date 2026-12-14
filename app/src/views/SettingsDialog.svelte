@@ -1,5 +1,7 @@
 <script lang="ts">
   import Cable from '@lucide/svelte/icons/cable'
+  import CalendarClock from '@lucide/svelte/icons/calendar-clock'
+  import FolderCog from '@lucide/svelte/icons/folder-cog'
   import Gauge from '@lucide/svelte/icons/gauge'
   import Globe from '@lucide/svelte/icons/globe'
   import Palette from '@lucide/svelte/icons/palette'
@@ -15,15 +17,19 @@
   import Select from '../ui/Select.svelte'
   import SpeedField from '../ui/SpeedField.svelte'
   import Switch from '../ui/Switch.svelte'
+  import FileSettings from './FileSettings.svelte'
   import FolderField from './FolderField.svelte'
   import HotkeyField from './HotkeyField.svelte'
   import NetworkSettings from './NetworkSettings.svelte'
+  import QueueSettings from './QueueSettings.svelte'
 
   let { page: first, onclose }: { page: string; onclose: () => void } = $props()
 
   const pages = [
     ['general', SlidersHorizontal],
     ['appearance', Palette],
+    ['queues', CalendarClock],
+    ['files', FolderCog],
     ['connections', Cable],
     ['network', Globe],
     ['speed', Gauge],
@@ -77,167 +83,180 @@
       {/each}
     </div>
 
-    <div
-      id="settings-page"
-      role="tabpanel"
-      aria-labelledby="settings-{page}"
-      class="-me-5 min-w-0 flex-1 space-y-5 overflow-y-auto pe-5 pb-3"
-    >
-      {#if page === 'general'}
-        <Field label={t('settings.folder')}>
-          {#snippet children(id)}
-            <FolderField
-              {id}
-              value={settings.downloadFolder}
-              onchange={(downloadFolder) => save({ downloadFolder })}
-              onbrowse={async () => {
-                const folder = await api.pickFolder(settings.downloadFolder)
-                if (folder) await save({ downloadFolder: folder })
-              }}
-            />
-          {/snippet}
-        </Field>
-        <Field label={t('settings.hotkey')} hint={t('settings.hotkey.hint')} inline>
-          {#snippet children(id)}
-            <HotkeyField
-              {id}
-              value={settings.quickAddHotkey}
-              onchange={(quickAddHotkey) => save({ quickAddHotkey })}
-            />
-          {/snippet}
-        </Field>
-        <Switch
-          label={t('settings.closeToTray')}
-          hint={t('settings.closeToTray.hint')}
-          checked={settings.closeToTray}
-          onchange={(closeToTray) => save({ closeToTray })}
-        />
-        <Switch
-          label={t('settings.resumeOnStart')}
-          checked={settings.resumeOnStart}
-          onchange={(resumeOnStart) => save({ resumeOnStart })}
-        />
-        <Switch
-          label={t('settings.notifyCompleted')}
-          checked={settings.notifyCompleted}
-          onchange={(notifyCompleted) => save({ notifyCompleted })}
-        />
-        <Switch
-          label={t('settings.notifyFailed')}
-          checked={settings.notifyFailed}
-          onchange={(notifyFailed) => save({ notifyFailed })}
-        />
-      {:else if page === 'appearance'}
-        <Field label={t('settings.theme')} inline>
-          {#snippet children(id)}
-            <Select
-              {id}
-              class="w-48"
-              value={settings.theme}
-              options={[
-                ['system', t('settings.theme.system')],
-                ['light', t('settings.theme.light')],
-                ['dark', t('settings.theme.dark')],
-              ]}
-              onchange={(theme) => save({ theme })}
-            />
-          {/snippet}
-        </Field>
-        <Field label={t('settings.language')} inline>
-          {#snippet children(id)}
-            <!-- Each language is written in itself, to be found by whoever needs it. -->
-            <Select
-              {id}
-              class="w-48"
-              value={settings.language}
-              options={[
-                ['system', t('settings.language.system')],
-                ['en', 'English'],
-                ['fa', 'فارسی'],
-              ]}
-              onchange={(language) => save({ language })}
-            />
-          {/snippet}
-        </Field>
-      {:else if page === 'connections'}
-        <Switch
-          label={t('settings.automatic')}
-          hint={t('settings.automatic.hint')}
-          checked={settings.connections === null}
-          onchange={(automatic) => save({ connections: automatic ? null : 8 })}
-        />
-        {#if settings.connections !== null}
-          <Field label={t('settings.fixed')} hint={t('settings.newOnly')} inline>
+    <!-- A new element for each page starts at its top. -->
+    {#key page}
+      <div
+        id="settings-page"
+        role="tabpanel"
+        aria-labelledby="settings-{page}"
+        class="-me-5 min-w-0 flex-1 space-y-5 overflow-y-auto pe-5 pb-3"
+      >
+        {#if page === 'general'}
+          <Field label={t('settings.folder')}>
+            {#snippet children(id)}
+              <FolderField
+                {id}
+                value={settings.downloadFolder}
+                onchange={(downloadFolder) => save({ downloadFolder })}
+                onbrowse={async () => {
+                  const folder = await api.pickFolder(settings.downloadFolder)
+                  if (folder) await save({ downloadFolder: folder })
+                }}
+              />
+            {/snippet}
+          </Field>
+          <Field label={t('settings.hotkey')} hint={t('settings.hotkey.hint')} inline>
+            {#snippet children(id)}
+              <HotkeyField
+                {id}
+                value={settings.quickAddHotkey}
+                onchange={(quickAddHotkey) => save({ quickAddHotkey })}
+              />
+            {/snippet}
+          </Field>
+          <Switch
+            label={t('settings.watchClipboard')}
+            hint={t('settings.watchClipboard.hint')}
+            checked={settings.watchClipboard}
+            onchange={(watchClipboard) => save({ watchClipboard })}
+          />
+          <Switch
+            label={t('settings.closeToTray')}
+            hint={t('settings.closeToTray.hint')}
+            checked={settings.closeToTray}
+            onchange={(closeToTray) => save({ closeToTray })}
+          />
+          <Switch
+            label={t('settings.resumeOnStart')}
+            checked={settings.resumeOnStart}
+            onchange={(resumeOnStart) => save({ resumeOnStart })}
+          />
+          <Switch
+            label={t('settings.notifyCompleted')}
+            checked={settings.notifyCompleted}
+            onchange={(notifyCompleted) => save({ notifyCompleted })}
+          />
+          <Switch
+            label={t('settings.notifyFailed')}
+            checked={settings.notifyFailed}
+            onchange={(notifyFailed) => save({ notifyFailed })}
+          />
+        {:else if page === 'appearance'}
+          <Field label={t('settings.theme')} inline>
+            {#snippet children(id)}
+              <Select
+                {id}
+                class="w-48"
+                value={settings.theme}
+                options={[
+                  ['system', t('settings.theme.system')],
+                  ['light', t('settings.theme.light')],
+                  ['dark', t('settings.theme.dark')],
+                ]}
+                onchange={(theme) => save({ theme })}
+              />
+            {/snippet}
+          </Field>
+          <Field label={t('settings.language')} inline>
+            {#snippet children(id)}
+              <!-- Each language is written in itself, to be found by whoever needs it. -->
+              <Select
+                {id}
+                class="w-48"
+                value={settings.language}
+                options={[
+                  ['system', t('settings.language.system')],
+                  ['en', 'English'],
+                  ['fa', 'فارسی'],
+                ]}
+                onchange={(language) => save({ language })}
+              />
+            {/snippet}
+          </Field>
+        {:else if page === 'queues'}
+          <QueueSettings />
+        {:else if page === 'files'}
+          <FileSettings />
+        {:else if page === 'connections'}
+          <Switch
+            label={t('settings.automatic')}
+            hint={t('settings.automatic.hint')}
+            checked={settings.connections === null}
+            onchange={(automatic) => save({ connections: automatic ? null : 8 })}
+          />
+          {#if settings.connections !== null}
+            <Field label={t('settings.fixed')} hint={t('settings.newOnly')} inline>
+              {#snippet children(id)}
+                <Select
+                  {id}
+                  class="w-28"
+                  value={String(settings.connections)}
+                  options={counts([1, 2, 4, 6, 8, 12, 16, 24, 32])}
+                  onchange={(n) => save({ connections: Number(n) })}
+                />
+              {/snippet}
+            </Field>
+          {/if}
+          <Field label={t('settings.maxPerHost')} inline>
             {#snippet children(id)}
               <Select
                 {id}
                 class="w-28"
-                value={String(settings.connections)}
-                options={counts([1, 2, 4, 6, 8, 12, 16, 24, 32])}
-                onchange={(n) => save({ connections: Number(n) })}
+                value={String(settings.maxPerHost)}
+                options={counts([1, 2, 4, 8, 16, 24, 32])}
+                onchange={(n) => save({ maxPerHost: Number(n) })}
               />
             {/snippet}
           </Field>
-        {/if}
-        <Field label={t('settings.maxPerHost')} inline>
-          {#snippet children(id)}
-            <Select
-              {id}
-              class="w-28"
-              value={String(settings.maxPerHost)}
-              options={counts([1, 2, 4, 8, 16, 24, 32])}
-              onchange={(n) => save({ maxPerHost: Number(n) })}
-            />
-          {/snippet}
-        </Field>
-        <Field label={t('settings.maxTotal')} inline>
-          {#snippet children(id)}
-            <Select
-              {id}
-              class="w-28"
-              value={String(settings.maxTotal)}
-              options={counts([8, 16, 32, 64, 128])}
-              onchange={(n) => save({ maxTotal: Number(n) })}
-            />
-          {/snippet}
-        </Field>
-      {:else if page === 'network'}
-        <NetworkSettings />
-      {:else if page === 'speed'}
-        <Switch
-          label={t('settings.limitSpeed')}
-          checked={settings.limitSpeed}
-          onchange={(limitSpeed) => save({ limitSpeed })}
-        />
-        {#if settings.limitSpeed}
-          <Field label={t('detail.limit')} inline>
+          <Field label={t('settings.maxTotal')} inline>
             {#snippet children(id)}
-              <SpeedField
+              <Select
                 {id}
-                value={settings.speedLimit}
-                onchange={(speedLimit) => save({ speedLimit })}
+                class="w-28"
+                value={String(settings.maxTotal)}
+                options={counts([8, 16, 32, 64, 128])}
+                onchange={(n) => save({ maxTotal: Number(n) })}
               />
             {/snippet}
           </Field>
+        {:else if page === 'network'}
+          <NetworkSettings />
+        {:else if page === 'speed'}
+          <Switch
+            label={t('settings.limitSpeed')}
+            checked={settings.limitSpeed}
+            onchange={(limitSpeed) => save({ limitSpeed })}
+          />
+          {#if settings.limitSpeed}
+            <Field label={t('detail.limit')} inline>
+              {#snippet children(id)}
+                <SpeedField
+                  {id}
+                  value={settings.speedLimit}
+                  onchange={(speedLimit) => save({ speedLimit })}
+                />
+              {/snippet}
+            </Field>
+          {/if}
+          <Switch
+            label={t('settings.smartMode')}
+            hint={t('settings.smartMode.hint')}
+            checked={settings.smartMode}
+            onchange={(smartMode) => save({ smartMode })}
+          />
+        {:else}
+          <div>
+            <p class="font-medium">
+              {store.app.appName}
+              <span class="font-normal text-muted">
+                {t('settings.version', { version: store.app.version })}
+              </span>
+            </p>
+            <p class="text-sm text-muted">{t('settings.privacy')}</p>
+          </div>
+          <Button onclick={() => store.run(api.openLogs)}>{t('action.logs')}</Button>
         {/if}
-        <Switch
-          label={t('settings.smartMode')}
-          hint={t('settings.smartMode.hint')}
-          checked={settings.smartMode}
-          onchange={(smartMode) => save({ smartMode })}
-        />
-      {:else}
-        <div>
-          <p class="font-medium">
-            {store.app.appName}
-            <span class="font-normal text-muted">
-              {t('settings.version', { version: store.app.version })}
-            </span>
-          </p>
-          <p class="text-sm text-muted">{t('settings.privacy')}</p>
-        </div>
-        <Button onclick={() => store.run(api.openLogs)}>{t('action.logs')}</Button>
-      {/if}
-    </div>
+      </div>
+    {/key}
   </div>
 </Dialog>

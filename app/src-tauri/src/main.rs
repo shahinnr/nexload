@@ -1,12 +1,18 @@
 //! The desktop program.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod after;
+mod archive;
 mod backend;
+mod clipboard;
 mod commands;
 mod error;
 mod hub;
+mod links;
+mod manage;
 mod native;
 mod notify;
+mod power;
 mod settings;
 mod text;
 mod tray;
@@ -19,10 +25,11 @@ use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
-use vela_engine::{APP_NAME, DownloadId, Engine, EngineConfig};
+use vela_engine::{APP_NAME, DownloadId, Engine, EngineConfig, QueueId, State, WhenDone};
 
 use crate::backend::Backend;
 use crate::hub::{DownloadView, Hub, Update};
+use crate::manage::QueueView;
 use crate::settings::Settings;
 use crate::text::Language;
 
@@ -32,6 +39,14 @@ const DATA_DIR: &str = "VELA_DATA_DIR";
 type Failure = Box<dyn std::error::Error>;
 
 fn main() {
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next().is_some_and(|a| a == archive::ARGUMENT) {
+        let paths = (arguments.next(), arguments.next());
+        let (Some(file), Some(folder)) = paths else {
+            std::process::exit(2);
+        };
+        std::process::exit(archive::main(file.as_ref(), folder.as_ref()));
+    }
     let custom = std::env::var_os(DATA_DIR).map(PathBuf::from);
     let result = data_dir(custom.as_deref()).and_then(|dir| {
         let _logs = start_logging(&dir.join("logs"))?;
@@ -107,6 +122,7 @@ fn run(data_dir: PathBuf, separate: bool) -> Result<(), Failure> {
             commands::clipboard_url,
             commands::close_quick_add,
             commands::details,
+            commands::find_duplicate,
             commands::interfaces,
             commands::open_file,
             commands::open_folder,
@@ -127,8 +143,20 @@ fn run(data_dir: PathBuf, separate: bool) -> Result<(), Failure> {
             commands::snapshot,
             commands::start,
             commands::start_all,
+            commands::start_now,
             commands::watch,
             commands::zip_entries,
+            manage::add_batch,
+            manage::add_queue,
+            manage::cancel_countdown,
+            manage::change_queue,
+            manage::parse_links,
+            manage::pick_link_file,
+            manage::remove_queue,
+            manage::run_queue,
+            manage::set_place,
+            manage::set_queue,
+            manage::statistics,
         ])
         .build(tauri::generate_context!())?;
     app.run(|app, event| {
@@ -154,10 +182,12 @@ async fn set_up(app: &AppHandle, data_dir: PathBuf) -> Result<(), Failure> {
         tracing::error!(%error, "the saved settings do not work");
     }
     let hub = Hub::start(engine.clone(), Arc::new(Reporter(app.clone())));
-    let resume = settings.resume_on_start;
     app.manage(Backend::new(engine, hub, data_dir, settings));
-    if resume {
-        app.state::<Backend>().resume().await;
+    let backend = app.state::<Backend>();
+    backend.run_queues().await?;
+    backend.watch_clipboard(app);
+    if let Err(error) = after::resume(app).await {
+        tracing::error!(%error, "cannot go on with finished downloads");
     }
     Ok(())
 }
@@ -204,7 +234,39 @@ impl hub::Listener for Reporter {
         }
     }
 
+    fn queues_changed(&self) {
+        let app = self.0.clone();
+        tauri::async_runtime::spawn(async move {
+            let Some(backend) = app.try_state::<Backend>() else {
+                return;
+            };
+            let queues = match backend.engine.queues().await {
+                Ok(queues) => queues,
+                Err(error) => {
+                    tracing::error!(%error, "cannot read the queues");
+                    return;
+                }
+            };
+            let queues: Vec<_> = queues.into_iter().map(QueueView::from).collect();
+            if let Err(error) = app.emit("queues", queues) {
+                tracing::warn!(%error, "cannot send the queues to the window");
+            }
+        });
+    }
+
+    fn queue_finished(&self, queue: QueueId, when_done: WhenDone) {
+        let app = self.0.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = power::queue_finished(&app, queue, when_done).await {
+                tracing::error!(%error, queue, "cannot act after a queue is done");
+            }
+        });
+    }
+
     fn finished(&self, download: &DownloadView) {
+        if download.state == State::Completed {
+            after::begin(&self.0, download.id);
+        }
         let (app, download) = (self.0.clone(), download.clone());
         tauri::async_runtime::spawn_blocking(move || notify::finished(&app, &download));
     }

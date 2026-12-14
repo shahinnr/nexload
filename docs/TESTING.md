@@ -61,3 +61,16 @@ person:
 - Run it on Windows 10: sidebar and title bar must be a solid colour.
 - Move the window between screens with different scaling.
 - Use it with a screen reader (Windows+Ctrl+Enter starts Narrator).
+
+## Management
+
+These affect the whole computer, so no test does them:
+
+- In the settings under *Queues*, choose *Shut down*, *Sleep* or *Hibernate* for a queue and
+  start a small download in it. A countdown must appear; *Cancel* must stop it. Once, let it
+  finish.
+- Turn on *Scan with Microsoft Defender* and download the harmless
+  [EICAR test file](https://www.eicar.org/download-anti-malware-testfile/). The download must
+  show that a threat was found, and must not be unpacked or opened.
+- Unpack a ZIP, a 7z and a RAR on Windows 10. What it cannot read must say so.
+- Drag a link and several selected links from each browser onto the window.

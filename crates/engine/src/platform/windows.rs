@@ -26,7 +26,7 @@ use windows_sys::Win32::System::Registry::{
 };
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 
-use super::{Date, NetworkInterface, Platform, windows_network};
+use super::{Date, DateTime, NetworkInterface, Platform, windows_network};
 use crate::proxy::SystemProxy;
 
 #[derive(Debug, Default)]
@@ -157,14 +157,18 @@ impl Platform for WindowsPlatform {
         windows_network::received_bytes()
     }
 
-    fn local_date(&self) -> Date {
+    fn local_time(&self) -> DateTime {
         let mut now = SYSTEMTIME::default();
         // SAFETY: `now` is a valid output buffer.
         unsafe { GetLocalTime(&mut now) };
-        Date {
-            year: now.wYear,
-            month: now.wMonth,
-            day: now.wDay,
+        DateTime {
+            date: Date {
+                year: now.wYear,
+                month: now.wMonth,
+                day: now.wDay,
+            },
+            hour: now.wHour,
+            minute: now.wMinute,
         }
     }
 }

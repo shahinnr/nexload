@@ -27,7 +27,7 @@
   {onclose}
   onclick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
   aria-label={title}
-  class="m-auto max-h-[calc(100vh-4rem)] max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-raised shadow-float backdrop:bg-[oklch(0_0_0/0.35)] open:animate-[rise_160ms_ease-out] open:backdrop:animate-[fade_160ms] {size}"
+  class="m-auto max-h-[calc(100vh-4rem)] overflow-hidden max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-raised shadow-float backdrop:bg-[oklch(0_0_0/0.35)] open:animate-[rise_160ms_ease-out] open:backdrop:animate-[fade_160ms] {size}"
 >
   <form
     method="dialog"

@@ -5,12 +5,20 @@ import { listen } from '@tauri-apps/api/event'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import type {
   AddRequest,
+  Batch,
+  Countdown,
+  Day,
   Details,
+  Duplicate,
   Failure,
   FileInfo,
   Interface,
+  Place,
+  Queue,
+  QueueSettings,
   Settings,
   Snapshot,
+  Statistics,
   Update,
   ZipEntry,
 } from './types'
@@ -50,15 +58,31 @@ export const api = {
   snapshot: () => call<Snapshot>('snapshot'),
   probe: (url: string) => call<FileInfo>('probe', { url }),
   add: (request: AddRequest) => call<number>('add_download', { request }),
+  /** `suggested` is the name that the server gives the file. */
+  findDuplicate: (url: string, place: Place, suggested: string) =>
+    call<Duplicate | null>('find_duplicate', { url, place, suggested }),
+  parseLinks: (text: string) => call<string[]>('parse_links', { text }),
+  pickLinkFile: () => call<string | null>('pick_link_file'),
+  addBatch: (batch: Batch) => call<{ added: number; skipped: number }>('add_batch', { batch }),
   zipEntries: (url: string) => call<ZipEntry[]>('zip_entries', { url }),
   addFromZip: (request: AddRequest, names: string[]) =>
     call<number[]>('add_from_zip', { request, names }),
   start: (ids: number[]) => call<void>('start', { ids }),
+  /** Whatever the queue says. */
+  startNow: (ids: number[]) => call<void>('start_now', { ids }),
   pause: (ids: number[]) => call<void>('pause', { ids }),
   startAll: () => call<void>('start_all'),
   pauseAll: () => call<void>('pause_all'),
   restart: (id: number) => call<void>('restart', { id }),
   remove: (ids: number[], deleteFiles: boolean) => call<void>('remove', { ids, deleteFiles }),
+  addQueue: (queue: QueueSettings) => call<number>('add_queue', { queue }),
+  changeQueue: (id: number, queue: QueueSettings) => call<void>('change_queue', { id, queue }),
+  removeQueue: (id: number) => call<void>('remove_queue', { id }),
+  runQueue: (id: number, run: boolean) => call<void>('run_queue', { id, run }),
+  setQueue: (ids: number[], queue: number) => call<void>('set_queue', { ids, queue }),
+  setPlace: (ids: number[], first: boolean) => call<void>('set_place', { ids, first }),
+  cancelCountdown: () => call<void>('cancel_countdown'),
+  statistics: (since: Day) => call<Statistics>('statistics', { since }),
   openFile: (id: number) => call<void>('open_file', { id }),
   openFolder: (id: number) => call<void>('open_folder', { id }),
   openLogs: () => call<void>('open_logs'),
@@ -86,6 +110,8 @@ export const api = {
 export const events = {
   update: (handler: (update: Update) => void) => backend.on('update', handler),
   settings: (handler: (settings: Settings) => void) => backend.on('settings', handler),
+  queues: (handler: (queues: Queue[]) => void) => backend.on('queues', handler),
+  countdown: (handler: (countdown: Countdown | null) => void) => backend.on('countdown', handler),
   reopened: (handler: () => void) => backend.on('reopened', handler),
   maximizeButton: (handler: (pointer: 'over' | 'down' | 'away') => void) =>
     backend.on('maximize-button', handler),

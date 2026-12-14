@@ -54,16 +54,8 @@ impl ZipEntry {
         !self.encrypted && !matches!(self.compression, Compression::Unsupported(_))
     }
 
-    /// Path below the target folder, safe whatever the archive says.
     pub(crate) fn safe_path(&self) -> Option<std::path::PathBuf> {
-        let mut path = std::path::PathBuf::new();
-        for part in self.name.split(['/', '\\']) {
-            if matches!(part, "" | "." | "..") {
-                continue;
-            }
-            path.push(filename::sanitize(part));
-        }
-        (!path.as_os_str().is_empty()).then_some(path)
+        filename::safe_path(&self.name)
     }
 }
 

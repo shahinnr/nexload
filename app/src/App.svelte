@@ -1,37 +1,39 @@
 <script lang="ts">
-  import PauseAll from '@lucide/svelte/icons/pause'
-  import StartAll from '@lucide/svelte/icons/play'
-  import Plus from '@lucide/svelte/icons/plus'
-  import Search from '@lucide/svelte/icons/search'
-  import X from '@lucide/svelte/icons/x'
-  import { api } from './lib/api'
-  import { has, plural, t } from './lib/i18n.svelte'
+  import { tick } from 'svelte'
+  import { droppedText } from './lib/drop'
+  import { t } from './lib/i18n.svelte'
   import { store } from './lib/store.svelte'
-  import Button from './ui/Button.svelte'
-  import IconButton from './ui/IconButton.svelte'
   import AddDialog from './views/AddDialog.svelte'
-  import DetailPanel from './views/DetailPanel.svelte'
-  import DownloadList from './views/DownloadList.svelte'
+  import BatchDialog from './views/BatchDialog.svelte'
+  import CountdownDialog from './views/CountdownDialog.svelte'
+  import ListPage from './views/ListPage.svelte'
   import Palette from './views/Palette.svelte'
   import RefreshDialog from './views/RefreshDialog.svelte'
   import RemoveDialog from './views/RemoveDialog.svelte'
   import RestartDialog from './views/RestartDialog.svelte'
   import SettingsDialog from './views/SettingsDialog.svelte'
   import Sidebar from './views/Sidebar.svelte'
+  import StatisticsView from './views/StatisticsView.svelte'
   import TitleBar from './views/TitleBar.svelte'
   import Toasts from './views/Toasts.svelte'
 
-  let searchField: HTMLInputElement
   const panel = $derived(store.panel)
-  const detail = $derived(store.get(store.detailId))
-  const title = $derived.by(() => {
-    const [state, type] = [`nav.${store.filter}`, `type.${store.filter}`]
-    return has(state) ? t(state) : has(type) ? t(type) : ''
-  })
-  const close = () => (store.panel = null)
+  let dragging = $state(false)
+
+  /** Closes a dialog, unless another one has taken its place already. */
+  const closing = (name: string) => () => {
+    if (store.panel?.name === name) store.panel = null
+  }
 
   const isTyping = (target: EventTarget | null) =>
     target instanceof HTMLElement && target.matches('input, textarea, select')
+
+  async function search() {
+    store.page = 'list'
+    await tick()
+    const field = document.getElementById('search')
+    if (field instanceof HTMLInputElement) field.select()
+  }
 
   function onkeydown(event: KeyboardEvent) {
     // The physical key, so that shortcuts work with a Persian keyboard layout too.
@@ -41,7 +43,7 @@
     } else if (panel) return
     else if (key === 'KeyN') void store.addFromClipboard()
     else if (key === 'KeyV' && !isTyping(event.target)) void store.addFromClipboard()
-    else if (key === 'KeyF') searchField.select()
+    else if (key === 'KeyF') void search()
     else if (key === 'Comma') store.panel = { name: 'settings', page: 'general' }
     else if (event.key === 'Escape') {
       if (store.search) store.search = ''
@@ -51,86 +53,67 @@
     } else return
     event.preventDefault()
   }
+
+  // Without this, a dropped link would replace the program with its page.
+  function ondragover(event: DragEvent) {
+    if (isTyping(event.target)) return
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = panel ? 'none' : 'copy'
+    dragging = !panel
+  }
+
+  async function ondrop(event: DragEvent) {
+    dragging = false
+    if (isTyping(event.target)) return
+    event.preventDefault()
+    if (panel || !event.dataTransfer) return
+    const text = await droppedText(event.dataTransfer)
+    if (!(await store.addText(text))) store.toast({ kind: 'info', text: t('list.drop.none') })
+  }
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window
+  {onkeydown}
+  {ondragover}
+  {ondrop}
+  ondragleave={(e) => e.relatedTarget === null && (dragging = false)}
+/>
 
 <div class="flex h-full flex-col">
   <TitleBar />
   <div class="flex min-h-0 flex-1">
     <Sidebar />
-    <div class="flex min-w-0 flex-1 rounded-ss-xl border-s border-t border-line bg-surface">
-      <main class="flex min-w-0 flex-1 flex-col">
-        <div class="flex items-center gap-2 px-5 pt-4 pb-3">
-          <div class="min-w-24 flex-1">
-            <h1 class="truncate text-xl font-semibold">{title}</h1>
-            <p class="truncate text-sm text-muted">
-              {store.selected.size > 1
-                ? t('list.selected', { count: store.selected.size })
-                : plural('list.count', store.visible.length)}
-            </p>
-          </div>
-          <div class="relative w-56 min-w-28 shrink">
-            <Search
-              size={15}
-              aria-hidden
-              class="pointer-events-none absolute inset-y-0 start-2.5 my-auto text-muted"
-            />
-            <input
-              bind:this={searchField}
-              bind:value={store.search}
-              aria-label={t('list.search')}
-              placeholder={t('list.search')}
-              class="field px-8!"
-            />
-            {#if store.search}
-              <IconButton
-                icon={X}
-                size={14}
-                label={t('list.clearSearch')}
-                class="absolute inset-y-0 end-1 my-auto size-6!"
-                onclick={() => {
-                  store.search = ''
-                  searchField.focus()
-                }}
-              />
-            {/if}
-          </div>
-          <IconButton
-            icon={StartAll}
-            label={t('action.startAll')}
-            disabled={!store.counts.has('paused')}
-            onclick={() => store.run(api.startAll)}
-          />
-          <IconButton
-            icon={PauseAll}
-            label={t('action.pauseAll')}
-            disabled={!store.counts.has('active')}
-            onclick={() => store.run(api.pauseAll)}
-          />
-          <Button kind="primary" onclick={() => store.addFromClipboard()}>
-            <Plus size={16} aria-hidden />{t('action.add')}
-          </Button>
+    <div
+      class="relative flex min-w-0 flex-1 rounded-ss-xl border-s border-t border-line bg-surface"
+    >
+      {#if store.page === 'statistics'}<StatisticsView />{:else}<ListPage />{/if}
+      {#if dragging}
+        <div
+          class="pointer-events-none absolute inset-0 flex animate-[fade_120ms] items-center justify-center rounded-ss-xl bg-surface/90"
+        >
+          <p class="rounded-2xl border-2 border-dashed border-accent px-10 py-8 text-lg font-semibold">
+            {t('list.drop')}
+          </p>
         </div>
-        <DownloadList />
-      </main>
-      {#if detail}{#key detail.id}<DetailPanel item={detail} />{/key}{/if}
+      {/if}
     </div>
   </div>
 </div>
 
 {#if panel?.name === 'add'}
-  <AddDialog url={panel.url} onclose={close} />
+  <AddDialog url={panel.url} onclose={closing('add')} />
+{:else if panel?.name === 'batch'}
+  <BatchDialog text={panel.text} onclose={closing('batch')} />
 {:else if panel?.name === 'settings'}
-  <SettingsDialog page={panel.page} onclose={close} />
+  <SettingsDialog page={panel.page} onclose={closing('settings')} />
 {:else if panel?.name === 'palette'}
-  <!-- It may already have been replaced by what the user chose in it. -->
-  <Palette onclose={() => store.panel?.name === 'palette' && close()} />
+  <Palette onclose={closing('palette')} />
 {:else if panel?.name === 'remove'}
-  <RemoveDialog ids={panel.ids} onclose={close} />
+  <RemoveDialog ids={panel.ids} onclose={closing('remove')} />
 {:else if panel?.name === 'refresh'}
-  <RefreshDialog id={panel.id} onclose={close} />
+  <RefreshDialog id={panel.id} onclose={closing('refresh')} />
 {:else if panel?.name === 'restart'}
-  <RestartDialog id={panel.id} onclose={close} />
+  <RestartDialog id={panel.id} onclose={closing('restart')} />
 {/if}
+{#if store.countdown}<CountdownDialog countdown={store.countdown} />{/if}
 <Toasts />

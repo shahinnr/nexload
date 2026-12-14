@@ -1,14 +1,35 @@
 // A made-up program for working on the design in a normal browser: `pnpm dev`, then open
-// http://localhost:1420. Add ?fa, ?dark, ?empty, ?many or ?quick. Not part of the build.
+// http://localhost:1420. Add ?fa, ?dark, ?empty, ?many, ?quick or ?countdown. Not part of the
+// build.
 
 import type { Backend } from './api'
-import type { Details, Download, Segment, Settings, State, Update } from './types'
+import type {
+  Batch,
+  Category,
+  Day,
+  Details,
+  Download,
+  Outcome,
+  Queue,
+  QueueSettings,
+  Segment,
+  Settings,
+  State,
+  Update,
+} from './types'
 
 const options = new URLSearchParams(location.search)
 const MB = 1 << 20
 const handlers = new Map<string, ((payload: never) => void)[]>()
 const emit = (event: string, payload: unknown) =>
   handlers.get(event)?.forEach((handler) => handler(payload as never))
+
+const category = (id: string, extensions: string): Category => ({
+  id,
+  name: null,
+  extensions: extensions.split(' ').filter(Boolean),
+  folder: id === 'other' ? '' : id[0]!.toUpperCase() + id.slice(1),
+})
 
 let settings: Settings = {
   language: options.has('fa') ? 'fa' : 'en',
@@ -33,8 +54,37 @@ let settings: Settings = {
   limitSpeed: false,
   speedLimit: 5 * MB,
   smartMode: false,
+  categories: [
+    category('compressed', 'zip rar 7z gz'),
+    category('documents', 'pdf docx txt'),
+    category('music', 'mp3 flac'),
+    category('video', 'mp4 mkv webm'),
+    category('programs', 'exe msi iso'),
+    category('other', ''),
+  ],
+  sortByType: true,
+  after: { scan: false, extract: false, deleteArchive: false, openFile: false, openFolder: false },
+  watchClipboard: false,
 }
 
+const everyDay = { start: null, stop: null, days: 127 }
+let queues: Queue[] = [
+  { id: 1, name: '', running: true, maxActive: 4, whenDone: 'nothing', ...everyDay },
+  {
+    id: 2,
+    name: options.has('fa') ? 'شبانه' : 'At night',
+    running: false,
+    maxActive: 2,
+    whenDone: 'shut_down',
+    start: 120,
+    stop: 480,
+    days: 0b0011111,
+  },
+]
+const changeQueues = (next: Queue[]) => emit('queues', (queues = next))
+
+const nothing: Outcome = { pending: false, scanned: false, extracted: null, problem: null }
+const now = Math.floor(Date.now() / 1000)
 let lastId = 0
 function download(name: string, state: State, total: number | null, done: number): Download {
   const id = ++lastId
@@ -52,8 +102,12 @@ function download(name: string, state: State, total: number | null, done: number
     connections: null,
     speedLimit: null,
     sequential: false,
-    createdAt: 1_797_000_000 + id * 900,
-    completedAt: state === 'completed' ? 1_797_000_300 + id * 900 : null,
+    queue: 1,
+    position: id,
+    category: null,
+    outcome: nothing,
+    createdAt: now - 900_000 + id * 900,
+    completedAt: state === 'completed' ? now - id * 40_000 : null,
   }
 }
 
@@ -68,6 +122,18 @@ const downloads: Download[] = options.has('empty')
       download('annual-report-2026.pdf', 'completed', 8.4, 1),
       download('گزارش سالانه ۱۴۰۵.docx', 'completed', 2.1, 1),
       download('Persian Lofi Mix.flac', 'completed', 412, 1),
+      {
+        ...download('holiday-photos.zip', 'completed', 840, 1),
+        outcome: { ...nothing, extracted: 'C:\\Users\\Sara\\Downloads\\Compressed\\holiday-photos' },
+      },
+      {
+        ...download('old-backup.rar', 'completed', 120, 1),
+        outcome: { ...nothing, problem: { kind: 'archive_password', message: 'Passphrase required' } },
+      },
+      { ...download('game-demo.zip', 'completed', 2300, 1), activity: 'extracting' },
+      { ...download('course-part-2.mp4', 'waiting', 650, 0), queue: 2 },
+      { ...download('course-part-1.mp4', 'waiting', 620, 0), queue: 2 },
+      download('podcast-episode-12.mp3', 'waiting', 48, 0),
       failed(download('dataset-images-part3.tar.gz', 'failed', 5230, 0.62), 'link_expired'),
       failed(download('backup.7z', 'paused', 900, 0.3), 'data_cap_reached'),
       download('node-v24.11.0-x64.msi', 'paused', 31, 0.45),
@@ -156,11 +222,8 @@ for (const d of downloads.filter((x) => x.state === 'active')) {
   speeds.set(d.id, Array.from({ length: 90 }, (_, i) => Math.round(speedOf(d, i - 90) * Math.min(1, i / 8))))
 }
 
-function setState(ids: number[], state: State) {
-  const changed = downloads.filter((d) => ids.includes(d.id))
-  for (const d of changed) Object.assign(d, { state, error: null, activity: null })
-  emit('update', { ...empty, changed: changed.map((d) => ({ ...d })) })
-}
+const setState = (ids: number[], state: State) =>
+  change(ids, () => ({ state, error: null, activity: null }))
 const empty: Update = {
   reload: false,
   changed: [],
@@ -170,7 +233,33 @@ const empty: Update = {
   speeds: null,
 }
 
-type Args = { id: number; ids: number[]; url: string; settings: Settings; request: { url: string } }
+type Args = {
+  id: number
+  ids: number[]
+  url: string
+  settings: Settings
+  request: { url: string; overwrite: boolean }
+  queue: unknown
+  run: boolean
+  first: boolean
+  text: string
+  batch: Batch
+  since: Day
+}
+
+function change(ids: number[], values: (d: Download) => Partial<Download>) {
+  const changed = downloads.filter((d) => ids.includes(d.id))
+  for (const d of changed) Object.assign(d, values(d))
+  emit('update', { ...empty, changed: changed.map((d) => ({ ...d })) })
+}
+
+const add = (url: string, state: State) => {
+  const d = download(url.split('/').pop() || 'file.bin', state, 734, 0)
+  downloads.push(d)
+  emit('update', { ...empty, changed: [{ ...d }] })
+  return d.id
+}
+
 const commands: Record<string, (args: Args) => unknown> = {
   snapshot: () => ({
     appName: 'Vela',
@@ -184,6 +273,10 @@ const commands: Record<string, (args: Args) => unknown> = {
     },
     settings,
     downloads: downloads.map((d) => ({ ...d })),
+    queues,
+    countdown: options.has('countdown') ? { action: 'shut_down', at: Date.now() + 60_000 } : null,
+    canSleep: true,
+    canHibernate: true,
   }),
   probe: async ({ url }) => {
     await new Promise((done) => setTimeout(done, 600))
@@ -200,11 +293,68 @@ const commands: Record<string, (args: Args) => unknown> = {
       folder: false,
       problem: i === 3 ? 'encrypted' : null,
     })),
-  add_download: ({ request }) => {
-    const d = download(request.url.split('/').pop() || 'file.bin', 'active', 734, 0)
-    downloads.push(d)
-    emit('update', { ...empty, changed: [{ ...d }] })
-    return d.id
+  add_download: ({ request }) => add(request.url, 'active'),
+  find_duplicate: ({ url }) => {
+    const name = url.split('/').pop()
+    const same = downloads.find((d) => d.name === name)
+    return same ? { id: same.id, state: same.state, name, directory: same.directory } : null
+  },
+  parse_links: ({ text }) => text.match(/https?:\/\/\S+/g) ?? [],
+  pick_link_file: () => 'https://files.example.com/a.zip\nhttps://files.example.com/b.zip',
+  add_batch: ({ batch }) => {
+    batch.links.forEach((link) => add(link, 'waiting'))
+    return { added: batch.links.length, skipped: 0 }
+  },
+  add_queue: ({ queue }) => changeQueues([...queues, { ...(queue as QueueSettings), id: Date.now(), running: true }]),
+  change_queue: ({ id, queue }) =>
+    changeQueues(queues.map((q) => (q.id === id ? { ...q, ...(queue as QueueSettings) } : q))),
+  remove_queue: ({ id }) => {
+    change(
+      downloads.filter((d) => d.queue === id).map((d) => d.id),
+      () => ({ queue: 1 }),
+    )
+    changeQueues(queues.filter((q) => q.id !== id))
+  },
+  run_queue: ({ id, run }) =>
+    changeQueues(queues.map((q) => (q.id === id ? { ...q, running: run } : q))),
+  set_queue: ({ ids, queue }) => change(ids, () => ({ queue: queue as number })),
+  set_place: ({ ids, first }) => {
+    const places = downloads.map((d) => d.position)
+    const edge = first ? Math.min(...places) - 1 : Math.max(...places) + 1
+    change(ids, () => ({ position: edge }))
+  },
+  start_now: ({ ids }) => setState(ids, 'active'),
+  cancel_countdown: () => emit('countdown', null),
+  statistics: ({ since: [year, month, day] }) => {
+    if (options.has('empty')) return { days: [], interfaces: [], hosts: [] }
+    const days = []
+    const end = Date.now()
+    for (let at = Date.UTC(year, month - 1, day), i = 0; at <= end; at += 86_400_000, i++) {
+      const date = new Date(at)
+      const bytes = i % 6 === 4 ? 0 : Math.round((1 + Math.abs(Math.sin(i * 1.7)) * 9) * 1024 * MB)
+      const seconds = Math.round(bytes / (14 * MB))
+      days.push({
+        date: [date.getUTCFullYear(), date.getUTCMonth() + 1, date.getUTCDate()],
+        bytes,
+        seconds,
+        peak: bytes ? (20 + (i % 7)) * MB : 0,
+        saved: seconds * 2,
+      })
+    }
+    const sum = days.reduce((all, d) => all + d.bytes, 0)
+    return {
+      days,
+      interfaces: [
+        ['Ethernet', sum * 0.71],
+        ['گوشی سارا', sum * 0.29],
+      ],
+      hosts: [
+        ['releases.ubuntu.com', sum * 0.41],
+        ['files.example.com', sum * 0.22],
+        ['cdn.kernel.org', sum * 0.13],
+        ['very-long-name-of-a-server.download.example.co.uk', sum * 0.004],
+      ],
+    }
   },
   start: ({ ids }) => setState(ids, 'active'),
   pause: ({ ids }) => setState(ids, 'paused'),

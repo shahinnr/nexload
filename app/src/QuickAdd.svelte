@@ -7,11 +7,12 @@
   import { store } from './lib/store.svelte'
   import Button from './ui/Button.svelte'
   import IconButton from './ui/IconButton.svelte'
+  import DuplicateQuestion from './views/DuplicateQuestion.svelte'
   import FolderField from './views/FolderField.svelte'
   import Logo from './views/Logo.svelte'
   import Toasts from './views/Toasts.svelte'
 
-  const form = new AddForm(store.settings.downloadFolder)
+  const form = new AddForm()
   let field: HTMLInputElement
 
   async function fill() {
@@ -29,7 +30,7 @@
   const close = () => void store.run(api.closeQuickAdd)
 
   async function submit() {
-    if (await form.submit(true)) close()
+    if (!form.duplicate && (await form.submit(true))) close()
   }
 </script>
 
@@ -74,16 +75,24 @@
         </span>
       {/if}
     </p>
-    <FolderField
-      value={form.directory}
-      onbrowse={() => form.browse()}
-      onchange={(folder) => (form.directory = folder)}
-    />
+    {#if !form.duplicate}
+      <FolderField
+        label={t('add.folder')}
+        value={form.directory}
+        placeholder={form.folder}
+        onbrowse={() => form.browse()}
+        onchange={(folder) => (form.directory = folder)}
+      />
+    {/if}
   </div>
   <footer class="flex justify-end px-4 pt-2 pb-4">
-    <Button kind="primary" type="submit" disabled={!form.valid || form.busy}>
-      {t('add.start')}
-    </Button>
+    {#if form.duplicate}
+      <DuplicateQuestion {form} ondone={close} />
+    {:else}
+      <Button kind="primary" type="submit" disabled={!form.valid || form.busy}>
+        {t('add.start')}
+      </Button>
+    {/if}
   </footer>
 </form>
 <Toasts />

@@ -10,14 +10,14 @@
   import { store, type Item } from '../lib/store.svelte'
   import IconButton from '../ui/IconButton.svelte'
   import Progress from '../ui/Progress.svelte'
-  import { typeIcons } from './icons'
-  import { amount, status, tone } from './status'
+  import { categoryIcon } from './icons'
+  import { amount, problem, status, tone } from './status'
 
   let { item, index, onmenu }: { item: Item; index: number; onmenu: (e: MouseEvent) => void } =
     $props()
 
   const selected = $derived(store.selected.has(item.id))
-  const Icon = $derived(typeIcons[item.type])
+  const Icon = $derived(categoryIcon(item.category))
   const look = $derived(tone(item))
   const text = {
     accent: 'text-muted',
@@ -52,7 +52,7 @@
     role="gridcell"
     class="flex size-9 shrink-0 items-center justify-center rounded-[10px] bg-press text-muted"
   >
-    <Icon size={18} aria-label={t(`type.${item.type}`)} />
+    <Icon size={18} aria-label={store.categoryName(store.category(item.category)!)} />
   </span>
   <div role="gridcell" class="min-w-0 flex-1">
     <div class="flex items-baseline gap-3">
@@ -71,7 +71,7 @@
     <div class="flex gap-3 text-xs tabular-nums">
       <span class="shrink-0 text-muted">{amount(item)}</span>
       <span class="min-w-0 truncate {text[look]}">
-        {item.info.error ? store.explain(item.info.error) : status(item)}
+        {problem(item) ?? status(item)}
       </span>
     </div>
   </div>
@@ -85,7 +85,18 @@
         ? 'hidden group-hover:flex'
         : ''}"
     >
-      {#if item.active}
+      {#if item.info.state === 'waiting'}
+        <IconButton
+          tabindex={-1}
+          icon={Play}
+          label={t('action.startNow')}
+          onclick={(e) => {
+            e.stopPropagation()
+            void store.run(() => api.startNow([item.id]))
+          }}
+        />
+      {/if}
+      {#if item.busy}
         <IconButton
           tabindex={-1}
           icon={Pause}

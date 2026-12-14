@@ -11,7 +11,7 @@ use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::time::{sleep, timeout};
-use vela_engine::platform::{Date, NativePlatform, NetworkInterface, Platform};
+use vela_engine::platform::{Date, DateTime, NativePlatform, NetworkInterface, Platform};
 use vela_engine::{
     AddDownload, Download, DownloadId, Engine, EngineConfig, ErrorKind, Event, Proxy, ProxySetting,
     RetryPolicy, State, SystemProxy,
@@ -700,6 +700,8 @@ struct FakePlatform {
     written: AtomicU64,
     free_space: Option<u64>,
     interfaces: Mutex<Vec<NetworkInterface>>,
+    /// Minutes after the beginning of 2026.
+    clock: AtomicU64,
 }
 
 impl Platform for FakePlatform {
@@ -749,11 +751,16 @@ impl Platform for FakePlatform {
     fn received_bytes(&self) -> Option<u64> {
         None
     }
-    fn local_date(&self) -> Date {
-        Date {
-            year: 2026,
-            month: 1,
-            day: 1,
+    fn local_time(&self) -> DateTime {
+        let minutes = self.clock.load(Ordering::SeqCst) as u16;
+        DateTime {
+            date: Date {
+                year: 2026,
+                month: 1,
+                day: 1 + minutes / 1440,
+            },
+            hour: minutes / 60 % 24,
+            minute: minutes % 60,
         }
     }
 }

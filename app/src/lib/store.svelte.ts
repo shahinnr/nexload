@@ -2,14 +2,28 @@
 
 import { SvelteSet } from 'svelte/reactivity'
 import { api, asFailure, events } from './api'
-import { fileType, type FileType, host } from './files'
+import { byExtension, extension, host, OTHER } from './files'
 import { has, setLanguage, t } from './i18n.svelte'
-import type { Details, Download, Failure, Settings, Snapshot, Update } from './types'
+import type {
+  Category,
+  Countdown,
+  Details,
+  Download,
+  Failure,
+  Queue,
+  Settings,
+  Snapshot,
+  Update,
+} from './types'
 
 /** Seconds of speed history in the detail panel. */
 const HISTORY = 600
 
-export type Filter = 'all' | 'active' | 'paused' | 'completed' | 'failed' | FileType
+/** The states that can be shown on their own. "paused" includes what was never started. */
+export const states = ['all', 'active', 'waiting', 'paused', 'completed', 'failed'] as const
+export type Filter = (typeof states)[number] | `category:${string}` | `queue:${number}`
+export const periods = ['any', 'day', 'week', 'month'] as const
+export type Period = (typeof periods)[number]
 
 /**
  * One row. The numbers that change ten times per second are separate from the rest, so
@@ -22,7 +36,7 @@ export class Item {
   speed = $state(0)
   connections = $state(0)
   remaining = $state<number | null>(null)
-  type = $derived(fileType(this.info.name))
+  category = $derived(store.categoryOf(this.info.name, this.info.category))
   fraction = $derived(this.total ? Math.min(1, this.downloaded / this.total) : null)
 
   constructor(info: Download) {
@@ -47,6 +61,11 @@ export class Item {
   get active() {
     return this.info.state === 'active'
   }
+
+  /** It downloads or will do so without any help. */
+  get busy() {
+    return this.active || this.info.state === 'waiting'
+  }
 }
 
 export interface Toast {
@@ -60,6 +79,7 @@ export interface Toast {
 
 export type Panel =
   | { name: 'add'; url: string }
+  | { name: 'batch'; text: string }
   | { name: 'settings'; page: string }
   | { name: 'palette' }
   | { name: 'remove'; ids: number[] }
@@ -74,24 +94,41 @@ function matches(item: Item, filter: Filter): boolean {
     case 'paused':
       return state === 'paused' || state === 'queued'
     case 'active':
+    case 'waiting':
     case 'completed':
     case 'failed':
       return state === filter
-    default:
-      return item.type === filter
   }
+  if (filter === `category:${item.category}`) return true
+  // Finished downloads have left their queue.
+  return filter === `queue:${item.info.queue}` && state !== 'completed'
+}
+
+/** Seconds since 1970 at which a period of the history starts. */
+function since(period: Period): number {
+  if (period === 'any') return 0
+  const day = new Date()
+  day.setHours(0, 0, 0, 0)
+  day.setDate(day.getDate() - { day: 0, week: 6, month: 29 }[period])
+  return day.getTime() / 1000
 }
 
 class Store {
-  app = $state.raw() as Omit<Snapshot, 'settings' | 'downloads'>
+  app = $state.raw() as Omit<Snapshot, 'settings' | 'downloads' | 'queues' | 'countdown'>
   settings = $state.raw() as Settings
+  queues = $state.raw<Queue[]>([])
+  countdown = $state.raw<Countdown | null>(null)
 
   private items = new Map<number, Item>()
   /** Newest first. */
   list = $state.raw<Item[]>([])
 
+  page = $state<'list' | 'statistics'>('list')
   filter = $state<Filter>('all')
   search = $state('')
+  /** Narrow down the completed downloads further. */
+  historyPeriod = $state<Period>('any')
+  historyCategory = $state('')
   selected = new SvelteSet<number>()
   /** The row that the keyboard is on. */
   current = $state<number | null>(null)
@@ -103,14 +140,28 @@ class Store {
   toasts = $state.raw<Toast[]>([])
   private lastToast = 0
 
+  private types = $derived(byExtension(this.settings.categories))
+
   visible = $derived.by(() => {
     const words = this.search.toLowerCase().split(/\s+/).filter(Boolean)
-    return this.list.filter((item) => {
+    const history = this.filter === 'completed'
+    const from = history ? since(this.historyPeriod) : 0
+    const category = history ? this.historyCategory : ''
+    const found = this.list.filter((item) => {
       if (!matches(item, this.filter)) return false
+      if (from && (item.info.completedAt ?? 0) < from) return false
+      if (category && item.category !== category) return false
       if (!words.length) return true
       const text = `${item.info.name} ${host(item.info.url)}`.toLowerCase()
       return words.every((word) => text.includes(word))
     })
+    // A queue reads from the first to the last, and the history from the newest back.
+    if (this.filter.startsWith('queue:')) {
+      found.sort((a, b) => a.info.position - b.info.position)
+    } else if (history) {
+      found.sort((a, b) => (b.info.completedAt ?? 0) - (a.info.completedAt ?? 0))
+    }
+    return found
   })
 
   counts = $derived.by(() => {
@@ -120,7 +171,8 @@ class Store {
       const { state } = item.info
       add('all')
       add(state === 'queued' ? 'paused' : state)
-      add(item.type)
+      add(`category:${item.category}`)
+      if (state !== 'completed') add(`queue:${item.info.queue}`)
     }
     return counts
   })
@@ -133,6 +185,30 @@ class Store {
     return id === null ? undefined : this.items.get(id)
   }
 
+  category(id: string): Category | undefined {
+    return this.settings.categories.find((category) => category.id === id)
+  }
+
+  /** `chosen` by the user, if that category still exists, or the one that fits the name. */
+  categoryOf(name: string, chosen: string | null = null): string {
+    if (chosen && this.category(chosen)) return chosen
+    return this.types.get(extension(name)) ?? OTHER
+  }
+
+  categoryName({ id, name }: Category): string {
+    const key = `type.${id}`
+    return name ?? (has(key) ? t(key) : id)
+  }
+
+  queueName({ name }: { name: string }): string {
+    return name || t('queue.main')
+  }
+
+  show(filter: Filter) {
+    this.page = 'list'
+    this.filter = filter
+  }
+
   async start() {
     // First listen, then ask: what happens in between must not get lost.
     const waiting: Update[] = []
@@ -141,14 +217,18 @@ class Store {
     }
     await events.update((update) => deliver(update))
     await events.settings((settings) => this.app && this.useSettings(settings))
+    await events.queues((queues) => this.useQueues(queues))
+    await events.countdown((countdown) => (this.countdown = countdown))
     await this.reload()
     deliver = (update) => this.receive(update)
     waiting.forEach(deliver)
   }
 
   private async reload() {
-    const { settings, downloads, ...app } = await api.snapshot()
+    const { settings, downloads, queues, countdown, ...app } = await api.snapshot()
     this.app = app
+    this.countdown = countdown
+    this.useQueues(queues)
     this.useSettings(settings)
     this.items = new Map(downloads.map((d) => [d.id, new Item(d)]))
     this.sort()
@@ -158,6 +238,12 @@ class Store {
   useSettings(settings: Settings) {
     this.settings = settings
     setLanguage(settings.language === 'system' ? this.app.systemLanguage : settings.language)
+  }
+
+  private useQueues(queues: Queue[]) {
+    this.queues = queues
+    const gone = this.filter.startsWith('queue:')
+    if (gone && !queues.some(({ id }) => this.filter === `queue:${id}`)) this.filter = 'all'
   }
 
   private sort() {
@@ -216,7 +302,12 @@ class Store {
 
   /** The program shows Windows notifications only while this window is not in front. */
   private announce(before: Download, after: Download) {
-    if (before.state === after.state || !document.hasFocus()) return
+    if (!document.hasFocus()) return
+    const { problem } = after.outcome
+    if (problem && !before.outcome.problem) {
+      this.toast({ kind: 'bad', text: after.name, detail: this.explain(problem) })
+    }
+    if (before.state === after.state) return
     if (after.state === 'completed') {
       this.toast({ kind: 'good', text: t('toast.completed', { name: after.name }), open: after.id })
     } else if (after.state === 'failed') {
@@ -302,9 +393,9 @@ class Store {
 
   toggle(ids: number[]) {
     const items = ids.flatMap((id) => this.items.get(id) ?? [])
-    const active = items.filter((i) => i.active).map((i) => i.id)
-    const idle = items.filter((i) => !i.active && i.info.state !== 'completed').map((i) => i.id)
-    return this.run(() => (active.length ? api.pause(active) : api.start(idle)))
+    const busy = items.filter((i) => i.busy).map((i) => i.id)
+    const idle = items.filter((i) => !i.busy && i.info.state !== 'completed').map((i) => i.id)
+    return this.run(() => (busy.length ? api.pause(busy) : api.start(idle)))
   }
 
   /** What Enter and a double click do. */
@@ -330,6 +421,18 @@ class Store {
   async addFromClipboard() {
     const url = await api.clipboardUrl().catch(() => null)
     this.panel = { name: 'add', url: url ?? '' }
+  }
+
+  /** One link opens the usual dialog, several the one for many. Returns whether there is any. */
+  async addText(text: string): Promise<boolean> {
+    let links: string[] = []
+    await this.run(async () => {
+      links = await api.parseLinks(text)
+    })
+    const [first] = links
+    if (!first) return false
+    this.panel = links.length > 1 ? { name: 'batch', text } : { name: 'add', url: first }
+    return true
   }
 }
 

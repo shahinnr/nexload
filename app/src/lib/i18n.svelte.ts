@@ -16,6 +16,11 @@ export function language(): Lang {
   return current
 }
 
+/** For formats of the browser. */
+export function locale(): string {
+  return locales[current]
+}
+
 export function setLanguage(lang: Lang) {
   current = lang
   document.documentElement.lang = lang
@@ -40,7 +45,7 @@ export function has(key: string): key is Key {
 }
 
 /** Picks between `key.one` and `key.other`. */
-export function plural(key: 'list.count' | 'remove.title', count: number): string {
+export function plural(key: 'list.count' | 'remove.title' | 'batch.count', count: number): string {
   return t(`${key}.${count === 1 ? 'one' : 'other'}`, { count })
 }
 
@@ -97,13 +102,33 @@ export function duration(seconds: number): string {
   return t('time.seconds', { s })
 }
 
+const dateFormats = new Map<string, Intl.DateTimeFormat>()
+
+/** Making a format takes much longer than using it, and lists need many at once. */
+export function formatDate(milliseconds: number, options: Intl.DateTimeFormatOptions): string {
+  const key = current + JSON.stringify(options)
+  let format = dateFormats.get(key)
+  if (!format) {
+    format = new Intl.DateTimeFormat(locales[current], options)
+    dateFormats.set(key, format)
+  }
+  return format.format(milliseconds)
+}
+
 export function dateTime(milliseconds: number): string {
-  return new Intl.DateTimeFormat(locales[current], {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(milliseconds)
+  return formatDate(milliseconds, { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+export function date(milliseconds: number): string {
+  return formatDate(milliseconds, { dateStyle: 'medium' })
 }
 
 export function clock(milliseconds: number): string {
-  return new Intl.DateTimeFormat(locales[current], { timeStyle: 'medium' }).format(milliseconds)
+  return formatDate(milliseconds, { timeStyle: 'medium' })
+}
+
+/** The seven days in the order of the language, as 0 for Monday to 6 for Sunday. */
+export function weekDays(): number[] {
+  const first = current === 'fa' ? 5 : 0
+  return Array.from({ length: 7 }, (_, i) => (first + i) % 7)
 }

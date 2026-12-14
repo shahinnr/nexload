@@ -2,6 +2,8 @@
 //!
 //! The rules are applied on every platform, so a file can always be copied to Windows.
 
+use std::path::PathBuf;
+
 use percent_encoding::percent_decode_str;
 use url::Url;
 
@@ -175,6 +177,17 @@ fn shorten(name: &str) -> String {
         })
         .collect();
     format!("{}{extension}", stem.trim_end_matches(['.', ' ']))
+}
+
+/// Where a file from an archive belongs below the target folder, safe whatever the archive
+/// calls it. `None` if nothing is left of the name.
+pub fn safe_path(name: &str) -> Option<PathBuf> {
+    let path: PathBuf = name
+        .split(['/', '\\'])
+        .filter(|part| !matches!(*part, "" | "." | ".."))
+        .map(sanitize)
+        .collect();
+    (!path.as_os_str().is_empty()).then_some(path)
 }
 
 /// `name.ext`, `name (1).ext`, `name (2).ext`, and so on.

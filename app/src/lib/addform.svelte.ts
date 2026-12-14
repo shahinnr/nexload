@@ -1,20 +1,36 @@
 // What the dialog and the small window for adding links have in common.
 
 import { api, asFailure } from './api'
-import type { Failure, FileInfo, ZipEntry } from './types'
+import { join } from './files'
+import { store } from './store.svelte'
+import type { After, Duplicate, Failure, FileInfo, ZipEntry } from './types'
+
+/** Where files go if the user does not say. */
+export function automaticFolder(category: string): string {
+  const { downloadFolder } = store.settings
+  return join(downloadFolder, store.category(category)?.folder ?? '')
+}
 
 export class AddForm {
   url = $state('')
+  /** Empty means the folder of the category. */
   directory = $state('')
+  /** Empty means the one that fits the file. */
+  category = $state('')
+  queue = $state(store.queues[0]!.id)
   /** Empty means the name that the server suggests. */
   name = $state('')
   mirrors = $state('')
   checksum = $state('')
   sequential = $state(false)
+  /** `null` follows the settings. */
+  after = $state.raw<After | null>(null)
 
   checking = $state(false)
   file = $state.raw<FileInfo | null>(null)
   failure = $state.raw<Failure | null>(null)
+  /** A question that the user has to answer first. */
+  duplicate = $state.raw<Duplicate | null>(null)
 
   /** The files of an archive, once the user wants to choose. */
   entries = $state.raw<ZipEntry[] | null>(null)
@@ -22,14 +38,24 @@ export class AddForm {
   chosen = $state.raw<ReadonlySet<string>>(new Set())
 
   busy = $state(false)
-  valid = $derived(/^https?:\/\/[^\s/]+/i.test(this.url.trim()) && this.directory !== '')
+  valid = $derived(/^https?:\/\/[^\s/]+/i.test(this.url.trim()))
+  /** The name that the file will probably get. */
+  fileName = $derived(this.name.trim() || this.file?.name || '')
+  fitting = $derived(store.categoryOf(this.fileName))
+  folder = $derived.by(() => {
+    if (this.directory) return this.directory
+    if (this.category) return automaticFolder(this.category)
+    return store.settings.sortByType && this.fileName
+      ? automaticFolder(this.fitting)
+      : store.settings.downloadFolder
+  })
 
+  private start = true
   private timer: ReturnType<typeof setTimeout> | undefined
   /** Answers to older questions are ignored. */
   private question = 0
 
-  constructor(directory: string, url = '') {
-    this.directory = directory
+  constructor(url = '') {
     if (url) this.setUrl(url, 0)
   }
 
@@ -37,6 +63,7 @@ export class AddForm {
     this.url = url
     this.file = null
     this.failure = null
+    this.duplicate = null
     this.entries = null
     this.chosen = new Set()
     this.checking = false
@@ -72,32 +99,72 @@ export class AddForm {
   }
 
   async browse() {
-    const folder = await api.pickFolder(this.directory)
+    const folder = await api.pickFolder(this.folder)
     if (folder) this.directory = folder
   }
 
-  /** Returns whether it worked. */
-  async submit(start: boolean): Promise<boolean> {
+  /**
+   * Adds the download, unless there is something like it already: then `duplicate` is set,
+   * and `answer` goes on. Returns whether it worked.
+   */
+  submit(start: boolean): Promise<boolean> {
+    this.start = start
+    return this.attempt(async () => {
+      if (this.entries) {
+        // The files of one archive belong together.
+        const request = { ...this.request(), directory: this.folder }
+        await api.addFromZip(request, [...this.chosen])
+        return true
+      }
+      const { url, directory, category, fileName } = this.request()
+      const place = { directory, category, fileName }
+      this.duplicate = await api.findDuplicate(url, place, this.fileName)
+      if (this.duplicate) return false
+      await api.add(this.request())
+      return true
+    })
+  }
+
+  answer(choice: 'rename' | 'overwrite' | 'resume'): Promise<boolean> {
+    return this.attempt(async () => {
+      const found = this.duplicate!
+      if (choice === 'resume') await api.start([found.id!])
+      else if (choice === 'rename') await api.add(this.request())
+      else {
+        const { name: fileName, directory } = found
+        await api.add({ ...this.request(), directory, fileName, overwrite: true })
+      }
+      return true
+    })
+  }
+
+  private async attempt(action: () => Promise<boolean>): Promise<boolean> {
     if (!this.valid || this.busy) return false
-    const request = {
-      url: this.url.trim(),
-      directory: this.directory,
-      fileName: this.name.trim() || null,
-      mirrors: this.mirrors.split(/\s+/).filter(Boolean),
-      checksum: this.checksum.trim() || null,
-      sequential: this.sequential,
-      start,
-    }
     this.busy = true
     try {
-      if (this.entries) await api.addFromZip(request, [...this.chosen])
-      else await api.add(request)
-      return true
+      return await action()
     } catch (error) {
+      this.duplicate = null
       this.failure = asFailure(error)
       return false
     } finally {
       this.busy = false
+    }
+  }
+
+  private request() {
+    return {
+      url: this.url.trim(),
+      directory: this.directory || null,
+      category: this.category || null,
+      fileName: this.name.trim() || null,
+      mirrors: this.mirrors.split(/\s+/).filter(Boolean),
+      checksum: this.checksum.trim() || null,
+      sequential: this.sequential,
+      queue: this.queue,
+      overwrite: false,
+      after: this.after,
+      start: this.start,
     }
   }
 }

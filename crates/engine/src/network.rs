@@ -161,6 +161,8 @@ struct State {
     counters: HashMap<String, Counter>,
     limiters: HashMap<String, Arc<SpeedLimiter>>,
     today: Date,
+    /// Names of interfaces that are not in the database yet.
+    new_names: Vec<(String, String)>,
 }
 
 /// Shared by all downloads of an engine.
@@ -172,7 +174,7 @@ pub(crate) struct Network {
 
 impl Network {
     pub async fn new(platform: Arc<dyn Platform>, store: &Store) -> Result<Self> {
-        let today = platform.local_date();
+        let today = platform.local_time().date;
         let counters = store
             .traffic(today)
             .await?
@@ -194,6 +196,7 @@ impl Network {
                 counters,
                 limiters: HashMap::new(),
                 today,
+                new_names: Vec::new(),
             }),
         };
         network.refresh();
@@ -212,6 +215,8 @@ impl Network {
                 if state.interfaces != interfaces {
                     let names: Vec<&str> = interfaces.iter().map(|i| i.name.as_str()).collect();
                     tracing::info!(?names, "network interfaces");
+                    let named = interfaces.iter().map(|i| (i.id.clone(), i.name.clone()));
+                    state.new_names = named.collect();
                     state.interfaces = interfaces;
                     state.apply_metered_rule();
                 }
@@ -270,9 +275,10 @@ impl Network {
 
     /// Moves new traffic to the database and notices the start of a new day.
     pub async fn save(&self, store: &Store) -> Result<()> {
-        let now = self.platform.local_date();
-        let (day, changes) = {
+        let now = self.platform.local_time().date;
+        let (day, changes, names) = {
             let mut state = self.lock();
+            let names = std::mem::take(&mut state.new_names);
             // Traffic since the last save counts for the day it was saved on before.
             let day = state.today;
             let mut changes = Vec::new();
@@ -296,8 +302,11 @@ impl Network {
                 }
                 state.today = now;
             }
-            (day, changes)
+            (day, changes, names)
         };
+        if !names.is_empty() {
+            store.name_interfaces(names).await?;
+        }
         if changes.is_empty() {
             return Ok(());
         }
@@ -337,6 +346,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::DateTime;
 
     fn interface(id: &str, kind: InterfaceKind, metered: bool) -> NetworkInterface {
         NetworkInterface {
@@ -498,8 +508,12 @@ mod tests {
         fn received_bytes(&self) -> Option<u64> {
             None
         }
-        fn local_date(&self) -> Date {
-            *self.0.lock().unwrap()
+        fn local_time(&self) -> DateTime {
+            DateTime {
+                date: *self.0.lock().unwrap(),
+                hour: 12,
+                minute: 0,
+            }
         }
     }
 

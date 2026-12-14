@@ -1,5 +1,8 @@
 <script lang="ts">
+  import ChartColumn from '@lucide/svelte/icons/chart-column'
+  import ClipboardList from '@lucide/svelte/icons/clipboard-list'
   import Gauge from '@lucide/svelte/icons/gauge'
+  import ListPlus from '@lucide/svelte/icons/list-plus'
   import Moon from '@lucide/svelte/icons/moon'
   import Pause from '@lucide/svelte/icons/pause'
   import Play from '@lucide/svelte/icons/play'
@@ -13,7 +16,7 @@
   import { speed, t } from '../lib/i18n.svelte'
   import { store } from '../lib/store.svelte'
   import type { Settings as Values } from '../lib/types'
-  import { typeIcons } from './icons'
+  import { categoryIcon } from './icons'
 
   let { onclose }: { onclose: () => void } = $props()
 
@@ -32,7 +35,7 @@
   const save = (change: Partial<Values>) => () => void store.saveSettings(change)
 
   const commands = $derived.by((): Entry[] => {
-    const { theme, limitSpeed, smartMode } = store.settings
+    const { theme, limitSpeed, smartMode, watchClipboard } = store.settings
     const entries: Entry[] = [
       {
         id: 'add',
@@ -40,6 +43,12 @@
         icon: Plus,
         keys: 'Ctrl N',
         run: () => void store.addFromClipboard(),
+      },
+      {
+        id: 'many',
+        text: t('action.addMany'),
+        icon: ListPlus,
+        run: () => (store.panel = { name: 'batch', text: '' }),
       },
       {
         id: 'start',
@@ -53,6 +62,18 @@
         icon: Pause,
         run: () => void store.run(api.pauseAll),
       },
+      ...store.queues.map((queue) => ({
+        id: `queue${queue.id}`,
+        text: t(queue.running ? 'queue.stop' : 'queue.start', { name: store.queueName(queue) }),
+        icon: queue.running ? Pause : Play,
+        run: () => void store.run(() => api.runQueue(queue.id, !queue.running)),
+      })),
+      {
+        id: 'statistics',
+        text: t('nav.statistics'),
+        icon: ChartColumn,
+        run: () => (store.page = 'statistics'),
+      },
       {
         id: 'settings',
         text: t('action.settings'),
@@ -65,6 +86,12 @@
         text: t(smartMode ? 'palette.smartOff' : 'palette.smartOn'),
         icon: Sparkles,
         run: save({ smartMode: !smartMode }),
+      },
+      {
+        id: 'clipboard',
+        text: t(watchClipboard ? 'palette.clipboardOff' : 'palette.clipboardOn'),
+        icon: ClipboardList,
+        run: save({ watchClipboard: !watchClipboard }),
       },
     ]
     if (limitSpeed) {
@@ -102,9 +129,9 @@
     return items.map((item) => ({
       id: `download${item.id}`,
       text: item.info.name,
-      icon: typeIcons[item.type],
+      icon: categoryIcon(item.category),
       run: () => {
-        store.filter = 'all'
+        store.show('all')
         store.search = ''
         store.select(item.id)
         void store.openDetails(item.id)

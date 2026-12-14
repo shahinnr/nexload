@@ -1,9 +1,12 @@
 <script lang="ts">
+  import ArrowDown from '@lucide/svelte/icons/arrow-down-to-line'
+  import ArrowUp from '@lucide/svelte/icons/arrow-up-to-line'
   import Copy from '@lucide/svelte/icons/copy'
   import Download from '@lucide/svelte/icons/download'
   import ExternalLink from '@lucide/svelte/icons/external-link'
   import Folder from '@lucide/svelte/icons/folder-open'
   import Link from '@lucide/svelte/icons/link'
+  import ListEnd from '@lucide/svelte/icons/list-end'
   import PanelRight from '@lucide/svelte/icons/panel-right'
   import Pause from '@lucide/svelte/icons/pause'
   import Play from '@lucide/svelte/icons/play'
@@ -32,7 +35,7 @@
 
   // A different filter starts at the top.
   $effect(() => {
-    void [store.filter, store.search]
+    void [store.filter, store.search, store.historyPeriod, store.historyCategory]
     viewport.scrollTop = 0
   })
 
@@ -54,28 +57,70 @@
       apart: true,
       run: () => (store.panel = { name: 'remove', ids }),
     }
-    const switchItem: MenuItem = item.active
+    const items = ids.flatMap((id) => store.get(id) ?? [])
+    const waiting = items.filter((i) => i.info.state === 'waiting').map((i) => i.id)
+    const unfinished = items.filter((i) => i.info.state !== 'completed')
+    const others = store.queues.filter(({ id }) => unfinished.some((i) => i.info.queue !== id))
+    const queueItems: MenuItem[] = []
+    if (waiting.length) {
+      queueItems.push(
+        {
+          label: t('action.startNow'),
+          icon: Play,
+          apart: true,
+          run: () => void store.run(() => api.startNow(waiting)),
+        },
+        {
+          label: t('action.first'),
+          icon: ArrowUp,
+          run: () => void store.run(() => api.setPlace(waiting, true)),
+        },
+        {
+          label: t('action.last'),
+          icon: ArrowDown,
+          run: () => void store.run(() => api.setPlace(waiting, false)),
+        },
+      )
+    }
+    others.forEach((queue, i) =>
+      queueItems.push({
+        label: t('action.toQueue', { name: store.queueName(queue) }),
+        icon: ListEnd,
+        apart: i === 0,
+        run: () =>
+          void store.run(() =>
+            api.setQueue(
+              unfinished.map((item) => item.id),
+              queue.id,
+            ),
+          ),
+      }),
+    )
+    const switchItem: MenuItem = item.busy
       ? { label: t('action.pause'), icon: Pause, run: () => void store.run(() => api.pause(ids)) }
       : {
           label: t(state === 'failed' ? 'action.retry' : 'action.resume'),
           icon: Play,
           run: () => void store.toggle(ids),
         }
-    if (ids.length > 1) return [switchItem, remove]
-    const items: MenuItem[] = []
+    if (ids.length > 1) {
+      return [...(unfinished.length ? [switchItem] : []), ...queueItems, remove]
+    }
+    const entries: MenuItem[] = []
     if (state === 'completed') {
       const run = () => void store.run(() => api.openFile(id))
-      items.push({ label: t('action.open'), icon: ExternalLink, run })
+      entries.push({ label: t('action.open'), icon: ExternalLink, run })
     } else {
-      items.push(switchItem)
+      entries.push(switchItem)
     }
-    items.push(
+    entries.push(
       {
         label: t('action.openFolder'),
         icon: Folder,
         run: () => void store.run(() => api.openFolder(id)),
       },
       { label: t('action.details'), icon: PanelRight, run: () => void store.openDetails(id) },
+      ...queueItems,
       {
         label: t('action.copyLink'),
         icon: Copy,
@@ -85,11 +130,11 @@
     )
     if (state !== 'completed') {
       const run = () => (store.panel = { name: 'refresh', id })
-      items.push({ label: t('action.refresh'), icon: Link, run })
+      entries.push({ label: t('action.refresh'), icon: Link, run })
     }
     const run = () => (store.panel = { name: 'restart', id })
-    items.push({ label: t('action.restart'), icon: RotateCcw, run }, remove)
-    return items
+    entries.push({ label: t('action.restart'), icon: RotateCcw, run }, remove)
+    return entries
   }
 
   function moveTo(index: number, extend: boolean) {

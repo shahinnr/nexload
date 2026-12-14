@@ -16,12 +16,14 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::coordinator::{Coordinator, LiveSettings};
+use crate::engine::FolderRule;
 use crate::http::{HttpClient, Probe, RemoteFile, Route, parse_url, redact};
 use crate::limits::{ConnectionBudget, SpeedLimiter};
 use crate::network::Network;
 use crate::retry::{Reaction, reaction};
 use crate::segment::SegmentMap;
 use crate::source::{Source, headers_for_mirror};
+use crate::stats::Collector;
 use crate::store::{Download, Store};
 use crate::zip;
 use crate::{
@@ -49,6 +51,8 @@ pub(crate) struct Job {
     pub settings: watch::Receiver<LiveSettings>,
     pub budget: Arc<ConnectionBudget>,
     pub limiters: Vec<Arc<SpeedLimiter>>,
+    pub folders: Arc<[FolderRule]>,
+    pub stats: Arc<Collector>,
 }
 
 /// The first address that answered.
@@ -363,14 +367,23 @@ impl Job {
                 remote.content_type.as_deref(),
             )
         });
+        if std::mem::take(&mut record.sort)
+            && let Some(rule) = self.folders.iter().find(|rule| rule.applies_to(&base))
+        {
+            record.directory.clone_from(&rule.directory);
+        }
         std::fs::create_dir_all(&record.directory)
             .map_err(|e| disk("cannot create the folder", e))?;
         for number in 0..10_000 {
-            let name = filename::numbered(&base, number);
-            if record.directory.join(&name).exists() {
+            let numbered = filename::numbered(&base, number);
+            let temp_name = format!("{numbered}{}", temp_suffix());
+            let name = if record.overwrite {
+                base.clone()
+            } else if record.directory.join(&numbered).exists() {
                 continue;
-            }
-            let temp_name = format!("{name}{}", temp_suffix());
+            } else {
+                numbered
+            };
             let created = OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -435,6 +448,12 @@ impl Job {
         if let Err(error) = platform.mark_from_internet(&temp) {
             // FAT and exFAT cannot store the mark.
             tracing::warn!(id = self.id, %error, "cannot mark the file as downloaded");
+        }
+        if record.overwrite {
+            // Replaces an existing file in one step.
+            return std::fs::rename(&temp, record.directory.join(base))
+                .map(|()| Outcome::Completed)
+                .map_err(|e| Error::disk("cannot replace the existing file", &e));
         }
         for number in 0..10_000 {
             let name = filename::numbered(base, number);

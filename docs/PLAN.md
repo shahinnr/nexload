@@ -12,7 +12,7 @@ until the milestone status table says so.
 | 1 | Engine core | Done (2026-12-14) |
 | 2 | Engine intelligence | Done (2026-12-14), except the test with two real adapters |
 | 3 | Desktop app | Done (2026-12-14), except what `TESTING.md` lists under "The desktop app" |
-| 4 | Management | Not started |
+| 4 | Management | Done (2026-12-14), except what `TESTING.md` lists under "Management" |
 | 5 | Browser integration | Not started |
 | 6 | Media | Not started |
 | 7 | Phone companion | Not started |
@@ -130,6 +130,10 @@ These are points where the spec is inaccurate, conflicts with itself, or hides a
    `ARCHITECTURE.md`.
 8. **End game by percentage (3.4), affects M2.** Five percent of a large file is still a lot
    of work, and of a small one nothing. **Done in M2** with remaining time instead.
+9. **Extractor (4), affects M4.** The spec names a bundled extractor or one that is fetched on
+   demand. Windows 11 has one: the library behind Explorer's own archives, which reads ZIP, 7z,
+   RAR and tar. **Done in M4** with it, so there is nothing to ship, license or update. On
+   Windows 10, some formats may be missing; the file then stays as it is and says why.
 
 ## Milestone 1 in steps
 
@@ -168,8 +172,23 @@ has no milestone in the spec; it was done in M2 as well.
 8. Quick add window.
 9. Tests of the interface, checks in the real program, installer.
 
-Settings only show what works. Sections for queues, schedules, categories, the browser and the
-phone come with those features.
+Settings only show what works. Sections for the browser and the phone come with those features.
+
+## Milestone 4 in steps
+
+1. Engine: queues with their order, limits and schedules; downloads that wait.
+2. Engine: finding downloads of the same address or file, replacing files, folders by type.
+3. Engine: statistics per day, interface and server, and the time saved by several connections.
+4. App: actions after a download (scan, unpack, open) that survive the end of the program.
+5. App: countdown before closing, sleeping, hibernating or shutting down.
+6. App: links in text and patterns, text files, clipboard.
+7. Interface: queues and categories in the sidebar, waiting downloads, history with filters,
+   question about duplicates, dialog for several links, dropping links, settings, statistics.
+8. Tests of the interface, checks in the real program.
+
+Not in M4: archives in several volumes (`name.part1.rar`) are not unpacked, because their parts
+are separate downloads. The window itself is the place to drop links; the spec also allows a
+small floating one.
 
 ## Later milestones
 

@@ -194,6 +194,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     mirrors,
                     checksum,
                     sequential,
+                    ..AddDownload::default()
                 })
                 .await?;
             follow(&engine, id, Action::Start).await

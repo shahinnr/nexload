@@ -1,7 +1,7 @@
 // The messages between the page and the program. The Rust side is in
-// `src-tauri/src/{commands,hub,settings,error}.rs`.
+// `src-tauri/src/{commands,manage,hub,after,power,settings,error}.rs`.
 
-export type State = 'queued' | 'active' | 'paused' | 'completed' | 'failed'
+export type State = 'queued' | 'waiting' | 'active' | 'paused' | 'completed' | 'failed'
 
 export interface Failure {
   kind: string
@@ -15,16 +15,40 @@ export interface Download {
   directory: string
   state: State
   error: Failure | null
-  activity: 'offline' | 'retrying' | 'verifying' | null
+  /** A completed download can still be scanned or unpacked. */
+  activity: 'offline' | 'retrying' | 'verifying' | 'scanning' | 'extracting' | null
   total: number | null
   downloaded: number
   resumable: boolean | null
   connections: number | null
   speedLimit: number | null
   sequential: boolean
+  queue: number
+  /** Among the downloads of its queue. */
+  position: number
+  /** Chosen by the user; otherwise the type of the file decides. */
+  category: string | null
+  outcome: Outcome
   /** Seconds since 1970. */
   createdAt: number
   completedAt: number | null
+}
+
+/** What to do with a file once it is complete. */
+export interface After {
+  scan: boolean
+  extract: boolean
+  deleteArchive: boolean
+  openFile: boolean
+  openFolder: boolean
+}
+
+export interface Outcome {
+  pending: boolean
+  scanned: boolean
+  /** The folder with the content of an archive. */
+  extracted: string | null
+  problem: Failure | null
 }
 
 export interface Progress {
@@ -85,6 +109,41 @@ export interface Cap {
   month: number | null
 }
 
+/** A kind of file with its own folder. */
+export interface Category {
+  id: string
+  /** `null` for the ones that the program knows itself, which have translated names. */
+  name: string | null
+  extensions: string[]
+  /** Below the download folder, unless it is a full path. */
+  folder: string
+}
+
+export interface QueueSettings {
+  /** Empty for the main queue. */
+  name: string
+  maxActive: number
+  /** Minutes after midnight. */
+  start: number | null
+  stop: number | null
+  /** Bit 0 is Monday. */
+  days: number
+  whenDone: WhenDone
+}
+
+export type WhenDone = 'nothing' | 'close_app' | 'sleep' | 'hibernate' | 'shut_down'
+
+export interface Queue extends QueueSettings {
+  id: number
+  running: boolean
+}
+
+export interface Countdown {
+  action: Exclude<WhenDone, 'nothing'>
+  /** Milliseconds since 1970. */
+  at: number
+}
+
 export interface Settings {
   language: 'system' | 'en' | 'fa'
   theme: 'system' | 'light' | 'dark'
@@ -108,6 +167,11 @@ export interface Settings {
   limitSpeed: boolean
   speedLimit: number
   smartMode: boolean
+  /** The last one is "other", for files that fit nowhere else. */
+  categories: Category[]
+  sortByType: boolean
+  after: After
+  watchClipboard: boolean
 }
 
 export interface Snapshot {
@@ -118,6 +182,10 @@ export interface Snapshot {
   dnsProviders: Record<string, string>
   settings: Settings
   downloads: Download[]
+  queues: Queue[]
+  countdown: Countdown | null
+  canSleep: boolean
+  canHibernate: boolean
 }
 
 export interface FileInfo {
@@ -128,14 +196,63 @@ export interface FileInfo {
   archive: boolean
 }
 
-export interface AddRequest {
-  url: string
-  directory: string
+export interface Place {
+  /** `null` is the folder of the category. */
+  directory: string | null
+  /** `null` is the category that fits the file. */
+  category: string | null
   fileName: string | null
+}
+
+export interface AddRequest extends Place {
+  url: string
   mirrors: string[]
   checksum: string | null
   sequential: boolean
+  queue: number | null
+  /** Replace what is there already. */
+  overwrite: boolean
+  /** `null` follows the settings. */
+  after: After | null
   start: boolean
+}
+
+/** Something that is there already. */
+export interface Duplicate {
+  /** `null` if the file is not from a download in the list. */
+  id: number | null
+  state: State | null
+  name: string
+  directory: string
+}
+
+export type Existing = 'skip' | 'rename' | 'overwrite'
+
+export interface Batch extends Place {
+  links: string[]
+  queue: number | null
+  existing: Existing
+  start: boolean
+}
+
+/** Year, month and day in the Gregorian calendar. */
+export type Day = [number, number, number]
+
+export interface DayStatistics {
+  date: Day
+  bytes: number
+  /** In which something was downloaded. */
+  seconds: number
+  peak: number
+  /** Seconds saved compared with a single connection. */
+  saved: number
+}
+
+export interface Statistics {
+  days: DayStatistics[]
+  /** Names and bytes, most first. */
+  interfaces: [string, number][]
+  hosts: [string, number][]
 }
 
 export interface ZipEntry {

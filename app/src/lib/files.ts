@@ -1,24 +1,28 @@
-export type FileType = 'compressed' | 'documents' | 'music' | 'video' | 'programs' | 'other'
+import type { Category } from './types'
 
-const extensions: Record<Exclude<FileType, 'other'>, string> = {
-  compressed: 'zip rar 7z tar gz tgz bz2 xz zst cab lzh arj',
-  documents: 'pdf doc docx xls xlsx ppt pptx odt ods odp txt rtf md csv epub mobi azw3 djvu',
-  music: 'mp3 flac wav aac m4a ogg opus wma aiff ape',
-  video: 'mp4 mkv webm avi mov wmv flv m4v mpg mpeg ts 3gp',
-  programs: 'exe msi msix appx apk iso img dmg deb rpm jar bat ps1',
+/** The category for files that fit no other. The program makes sure that it is there. */
+export const OTHER = 'other'
+
+export function extension(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot < 0 ? '' : name.slice(dot + 1).toLowerCase()
 }
 
-export const fileTypes = [...Object.keys(extensions), 'other'] as FileType[]
+/** The first category with an extension gets its files. */
+export function byExtension(categories: Category[]): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const { id, extensions } of categories) {
+    for (const extension of extensions.map((e) => e.toLowerCase())) {
+      if (!found.has(extension)) found.set(extension, id)
+    }
+  }
+  return found
+}
 
-const byExtension = new Map(
-  Object.entries(extensions).flatMap(([type, list]) =>
-    list.split(' ').map((extension) => [extension, type as FileType] as const),
-  ),
-)
-
-export function fileType(name: string): FileType {
-  const extension = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
-  return byExtension.get(extension) ?? 'other'
+/** A folder below another one, unless it is a full path itself. */
+export function join(base: string, folder: string): string {
+  if (!folder) return base
+  return /^([a-z]:|[\\/])/i.test(folder) ? folder : `${base.replace(/[\\/]+$/, '')}\\${folder}`
 }
 
 export function host(url: string): string {

@@ -67,6 +67,14 @@ pub struct Date {
     pub day: u16,
 }
 
+/// What the user's clock shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DateTime {
+    pub date: Date,
+    pub hour: u16,
+    pub minute: u16,
+}
+
 /// Operating system services. A trait so that other systems can be added, and so that
 /// tests can simulate a full disk or a lost network.
 pub trait Platform: Send + Sync + fmt::Debug {
@@ -111,5 +119,5 @@ pub trait Platform: Send + Sync + fmt::Debug {
     /// Bytes the whole computer received since it started, if known.
     fn received_bytes(&self) -> Option<u64>;
 
-    fn local_date(&self) -> Date;
+    fn local_time(&self) -> DateTime;
 }

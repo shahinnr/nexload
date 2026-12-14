@@ -23,6 +23,7 @@ use crate::pool::Pool;
 use crate::retry::{Reaction, reaction};
 use crate::segment::{Lease, SegmentMap};
 use crate::source::{Source, check_same_file, headers_for_mirror};
+use crate::stats::time_saved;
 use crate::store::{Download, KnownHost};
 use crate::worker::{Ended, Transfer, Worker, WorkerDone};
 use crate::writer::{self, Command, Message};
@@ -58,6 +59,8 @@ struct Origin {
     servers: Pool<IpAddr>,
     /// Most connections this server accepts, once it complained.
     limit: Option<u32>,
+    /// How much of what it sent is in the statistics.
+    counted: u64,
 }
 
 impl Origin {
@@ -67,6 +70,7 @@ impl Origin {
             address,
             servers: Pool::default(),
             limit: None,
+            counted: 0,
         }
     }
 
@@ -197,6 +201,7 @@ pub(crate) struct Coordinator<'a> {
     settings: watch::Receiver<LiveSettings>,
     speed: SpeedMeter,
     bytes_per_second: u64,
+    last_tick: StdInstant,
     next_replacement: StdInstant,
     replacements: u32,
     /// Set once a server without ranges has delivered the whole file.
@@ -301,6 +306,7 @@ impl<'a> Coordinator<'a> {
             settings: job.settings.clone(),
             speed: SpeedMeter::default(),
             bytes_per_second: 0,
+            last_tick: now,
             next_replacement: now,
             replacements: 0,
             whole_done: false,
@@ -1073,12 +1079,20 @@ impl<'a> Coordinator<'a> {
             }
         }
         self.report_progress();
+        self.count_traffic();
+        let elapsed = now - std::mem::replace(&mut self.last_tick, now);
         if self.stopping {
             return;
         }
 
         // Behind a speed limit, more connections cannot help and slow ones are no surprise.
         let limited = self.transfer.limiters.iter().any(|l| l.is_binding(now));
+        if !limited {
+            let fastest = self.active().map(|a| a.speed).fold(0.0, f64::max);
+            let (total, busy) = (self.bytes_per_second, self.busy());
+            let saved = time_saved(elapsed, total, fastest, busy);
+            self.job.stats.add_saved(saved);
+        }
         if self.transfer.ranges {
             let active = if limited { 0 } else { self.busy() as u32 };
             let before = self.controller.limit();
@@ -1152,6 +1166,20 @@ impl<'a> Coordinator<'a> {
         }
     }
 
+    /// Tells the statistics how much came from which server.
+    fn count_traffic(&mut self) {
+        for source in self.sources.iter_mut() {
+            let received = source.received.load(Ordering::Relaxed);
+            // The first byte is only a mark that the server works.
+            let new = received.saturating_sub(source.item.counted.max(1));
+            if new > 0 {
+                let host = source.item.source.host();
+                self.job.stats.add_host(host, new);
+            }
+            source.item.counted = received;
+        }
+    }
+
     fn report_progress(&mut self) {
         let _ = self.job.events.send(Event::Progress(Progress {
             id: self.job.id,
@@ -1199,6 +1227,7 @@ impl<'a> Coordinator<'a> {
     /// Makes all progress durable and shuts the writer down.
     async fn conclude(mut self) -> Result<Option<u64>> {
         self.report_progress();
+        self.count_traffic();
         let complete = self.is_complete();
         if !self.write_failed {
             // Fails only if the writer is gone, and then `recv` below returns `None`.

@@ -7,9 +7,11 @@ use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Serialize};
 use vela_engine::{
-    DataCap, DnsSetting, Engine, MAX_CONNECTIONS, MeteredRule, NetworkSettings, Proxy, ProxySetting,
+    DataCap, DnsSetting, Engine, FolderRule, MAX_CONNECTIONS, MeteredRule, NetworkSettings, Proxy,
+    ProxySetting,
 };
 
+use crate::after::After;
 use crate::error::{UiError, UiResult};
 use crate::native;
 use crate::text::Language;
@@ -63,6 +65,64 @@ pub struct Cap {
     pub month: Option<u64>,
 }
 
+/// A kind of file with its own folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Category {
+    /// Never shown. The page knows translated names for the ids below.
+    pub id: String,
+    /// Chosen by the user.
+    pub name: Option<String>,
+    /// Without the dot. The first category with an extension gets the file.
+    pub extensions: Vec<String>,
+    /// Below the download folder, unless it is a full path.
+    pub folder: PathBuf,
+}
+
+/// Files of all other types.
+pub const OTHER: &str = "other";
+
+fn default_categories() -> Vec<Category> {
+    let category = |id: &str, folder: &str, extensions: &str| Category {
+        id: id.into(),
+        name: None,
+        extensions: extensions.split(' ').map(str::to_owned).collect(),
+        folder: folder.into(),
+    };
+    vec![
+        category(
+            "compressed",
+            "Compressed",
+            "zip rar 7z tar gz tgz bz2 xz txz zst cab lzh arj",
+        ),
+        category(
+            "documents",
+            "Documents",
+            "pdf doc docx xls xlsx ppt pptx odt ods odp txt rtf md csv epub mobi azw3 djvu",
+        ),
+        category(
+            "music",
+            "Music",
+            "mp3 flac wav aac m4a ogg opus wma aiff ape",
+        ),
+        category(
+            "video",
+            "Video",
+            "mp4 mkv webm avi mov wmv flv m4v mpg mpeg ts 3gp",
+        ),
+        category(
+            "programs",
+            "Programs",
+            "exe msi msix appx apk iso img dmg deb rpm jar bat ps1",
+        ),
+        Category {
+            id: OTHER.into(),
+            name: None,
+            extensions: Vec::new(),
+            folder: PathBuf::new(),
+        },
+    ]
+}
+
 /// Saved as JSON. Missing values get their default, so that older files keep working.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -97,6 +157,14 @@ pub struct Settings {
     /// Bytes per second. Kept while the limit is off.
     pub speed_limit: u64,
     pub smart_mode: bool,
+    /// The last one is for files that fit no other.
+    pub categories: Vec<Category>,
+    /// Put each file into the folder of its category.
+    pub sort_by_type: bool,
+    /// For all downloads that do not say otherwise.
+    pub after: After,
+    /// Offer to download links that the user copies.
+    pub watch_clipboard: bool,
 }
 
 impl Default for Settings {
@@ -124,6 +192,10 @@ impl Default for Settings {
             limit_speed: false,
             speed_limit: 5 << 20,
             smart_mode: false,
+            categories: default_categories(),
+            sort_by_type: true,
+            after: After::default(),
+            watch_clipboard: false,
         }
     }
 }
@@ -175,6 +247,7 @@ impl Settings {
         {
             return Err(UiError::input("the number of connections is out of range"));
         }
+        self.check_categories()?;
         let proxy = match self.proxy_mode {
             ProxyMode::System => ProxySetting::System,
             ProxyMode::Direct => ProxySetting::Direct,
@@ -188,6 +261,11 @@ impl Settings {
         engine.set_connection_limits(self.max_total, self.max_per_host)?;
         engine.set_global_speed_limit(self.active_limit());
         engine.set_smart_mode(self.smart_mode);
+        let rules = self.categories.iter().map(|category| FolderRule {
+            extensions: category.extensions.clone(),
+            directory: self.folder_of(category),
+        });
+        engine.set_folder_rules(rules.collect());
         engine.set_network(NetworkSettings {
             bonding: self.bonding,
             mix_vpn: self.mix_vpn,
@@ -210,6 +288,47 @@ impl Settings {
                 .collect(),
         });
         Ok(())
+    }
+
+    fn check_categories(&self) -> UiResult<()> {
+        let wrong = || UiError::input("the categories are not valid");
+        let mut ids: Vec<&str> = self.categories.iter().map(|c| c.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.len() != self.categories.len()
+            || self.categories.last().is_none_or(|c| c.id != OTHER)
+        {
+            return Err(wrong());
+        }
+        for category in &self.categories {
+            let unusable =
+                |e: &String| e.is_empty() || e.contains(['.', '/', '\\', ' ']) || e.len() > 20;
+            let nameless = category.name.as_ref().is_some_and(|n| n.trim().is_empty());
+            if nameless || category.extensions.iter().any(unusable) {
+                return Err(wrong());
+            }
+        }
+        Ok(())
+    }
+
+    /// The category whose types include this file's. "Other" is not one of them.
+    pub fn category_of(&self, file_name: &str) -> Option<&Category> {
+        let extension = Path::new(file_name).extension()?.to_str()?;
+        self.categories.iter().find(|category| {
+            let mut extensions = category.extensions.iter();
+            extensions.any(|e| e.eq_ignore_ascii_case(extension))
+        })
+    }
+
+    pub fn category(&self, id: &str) -> Option<&Category> {
+        self.categories.iter().find(|c| c.id == id)
+    }
+
+    pub fn folder_of(&self, category: &Category) -> PathBuf {
+        if category.folder.as_os_str().is_empty() {
+            return self.download_folder.clone();
+        }
+        self.download_folder.join(&category.folder)
     }
 
     pub fn active_limit(&self) -> Option<u64> {
@@ -267,11 +386,18 @@ mod tests {
             |s: &mut Settings| s.dns = "http://not-encrypted/".into(),
             |s: &mut Settings| s.max_per_host = 1000,
             |s: &mut Settings| s.download_folder = "relative".into(),
+            |s: &mut Settings| s.categories.clear(),
+            |s: &mut Settings| s.categories[0].id = s.categories[1].id.clone(),
+            |s: &mut Settings| s.categories[0].extensions = vec!["a.b".into()],
         ] {
             let mut wrong = settings.clone();
             break_it(&mut wrong);
             assert!(wrong.apply(&engine).is_err());
         }
+        let video = settings.category_of("A film.MKV").unwrap();
+        assert_eq!(video.id, "video");
+        assert_eq!(settings.folder_of(video), folder.join("Video"));
+        assert!(settings.category_of("page.html").is_none());
         engine.shutdown().await;
         drop(engine);
         let _ = std::fs::remove_dir_all(dir);

@@ -13,7 +13,9 @@ use tokio::sync::{mpsc, oneshot};
 
 use crate::http::{RemoteFile, Validators};
 use crate::platform::Date;
+use crate::queue::{MAIN_QUEUE, Queue, QueueId, QueueSettings, Schedule, WhenDone};
 use crate::source::check_same_file;
+use crate::stats::{DayStatistics, Statistics};
 use crate::zip::Part;
 use crate::{Checksum, Error, ErrorKind, Result, SegmentProgress};
 
@@ -78,6 +80,46 @@ const MIGRATIONS: &[&str] = &[
         value TEXT NOT NULL
     ) WITHOUT ROWID;
 ",
+    // Queues, with the main queue as number 1, and figures for statistics. `seconds` and
+    // the like are unknown for days before this version.
+    "
+    CREATE TABLE queues (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        name       TEXT NOT NULL,
+        max_active INTEGER NOT NULL,
+        running    INTEGER NOT NULL,
+        decided_at INTEGER NOT NULL,
+        start      INTEGER,
+        stop       INTEGER,
+        days       INTEGER NOT NULL,
+        when_done  TEXT NOT NULL
+    );
+    INSERT INTO queues VALUES (1, '', 4, 1, 0, NULL, NULL, 127, 'nothing');
+    ALTER TABLE downloads ADD COLUMN queue INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE downloads ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+    UPDATE downloads SET position = id;
+    ALTER TABLE downloads ADD COLUMN overwrite INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE downloads ADD COLUMN sort INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE downloads ADD COLUMN extra TEXT;
+    CREATE TABLE interface_names (
+        id   TEXT PRIMARY KEY,
+        name TEXT NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE host_traffic (
+        host  TEXT NOT NULL,
+        day   INTEGER NOT NULL,
+        bytes INTEGER NOT NULL,
+        PRIMARY KEY (host, day)
+    ) WITHOUT ROWID;
+    CREATE TABLE days (
+        day     INTEGER PRIMARY KEY,
+        bytes   INTEGER NOT NULL,
+        seconds INTEGER NOT NULL,
+        peak    INTEGER NOT NULL,
+        saved   INTEGER NOT NULL
+    );
+    INSERT INTO days SELECT day, SUM(bytes), 0, 0, 0 FROM traffic GROUP BY day;
+",
 ];
 
 /// Servers change, so what was learned about them is used for 30 days.
@@ -90,6 +132,8 @@ pub type DownloadId = i64;
 pub enum State {
     /// Added but never started.
     Queued,
+    /// Starts as soon as its queue is running and has room.
+    Waiting,
     Active,
     Paused,
     Completed,
@@ -100,6 +144,7 @@ impl State {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Queued => "queued",
+            Self::Waiting => "waiting",
             Self::Active => "active",
             Self::Paused => "paused",
             Self::Completed => "completed",
@@ -110,6 +155,7 @@ impl State {
     fn parse(text: &str) -> Option<Self> {
         [
             Self::Queued,
+            Self::Waiting,
             Self::Active,
             Self::Paused,
             Self::Completed,
@@ -144,6 +190,15 @@ pub struct Download {
     pub checksum: Option<Checksum>,
     /// Fetch the beginning first.
     pub sequential: bool,
+    pub queue: QueueId,
+    /// Downloads with smaller numbers start first.
+    pub position: i64,
+    /// Replace an existing file of the same name.
+    pub overwrite: bool,
+    /// The folder is chosen by file type once the name is known.
+    pub sort: bool,
+    /// Whatever the front end wants to remember about this download.
+    pub extra: Option<String>,
     /// Seconds since the Unix epoch.
     pub created_at: i64,
     pub completed_at: Option<i64>,
@@ -167,6 +222,11 @@ pub(crate) struct NewDownload {
     pub mirrors: Vec<String>,
     pub checksum: Option<Checksum>,
     pub sequential: bool,
+    /// 0 for the main queue.
+    pub queue: QueueId,
+    pub overwrite: bool,
+    pub sort: bool,
+    pub extra: Option<String>,
     pub part: Option<Part>,
     pub validators: Validators,
     pub validated_host: Option<String>,
@@ -280,8 +340,9 @@ impl Store {
                 "INSERT INTO downloads
                     (url, headers, directory, file_name, state, connections, speed_limit,
                      created_at, mirrors, checksum, sequential, part, etag, last_modified,
-                     validated_host)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     validated_host, queue, overwrite, sort, extra, position)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                     (SELECT COALESCE(MAX(position), 0) + 1 FROM downloads))",
                 params![
                     new.url,
                     headers,
@@ -298,6 +359,10 @@ impl Store {
                     new.validators.etag,
                     new.validators.last_modified,
                     new.validated_host,
+                    existing_queue(db, new.queue)?,
+                    new.overwrite,
+                    new.sort,
+                    new.extra,
                 ],
             )?;
             Ok(db.last_insert_rowid())
@@ -356,11 +421,15 @@ impl Store {
         segments: Vec<SegmentProgress>,
     ) -> Result<()> {
         let d = download.clone();
+        let directory = d.directory.to_str().map(str::to_owned).ok_or_else(|| {
+            Error::new(ErrorKind::InvalidInput, "the folder name is not valid text")
+        })?;
         self.run(move |db| {
             let transaction = db.transaction()?;
             transaction.execute(
                 "UPDATE downloads SET file_name = ?, temp_name = ?, total = ?, resumable = ?,
-                    etag = ?, last_modified = ?, validated_host = ? WHERE id = ?",
+                    etag = ?, last_modified = ?, validated_host = ?, directory = ?, sort = ?
+                 WHERE id = ?",
                 params![
                     d.file_name,
                     d.temp_name,
@@ -369,6 +438,8 @@ impl Store {
                     d.validators.etag,
                     d.validators.last_modified,
                     d.validated_host,
+                    directory,
+                    d.sort,
                     d.id
                 ],
             )?;
@@ -419,6 +490,172 @@ impl Store {
 
     pub async fn set_sequential(&self, id: DownloadId, sequential: bool) -> Result<()> {
         self.set_column(id, "sequential", sequential).await
+    }
+
+    pub async fn set_extra(&self, id: DownloadId, extra: Option<String>) -> Result<()> {
+        self.set_column(id, "extra", extra).await
+    }
+
+    pub async fn set_queue(&self, id: DownloadId, queue: QueueId) -> Result<()> {
+        self.run(move |db| {
+            let changed = db.execute(
+                "UPDATE downloads SET queue = ? WHERE id = ?",
+                params![existing_queue(db, queue)?, id],
+            )?;
+            if changed == 0 {
+                return Err(not_found(id));
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Puts a download before or behind all others.
+    pub async fn set_place(&self, id: DownloadId, first: bool) -> Result<()> {
+        self.run(move |db| {
+            let edge = if first {
+                "MIN(position) - 1"
+            } else {
+                "MAX(position) + 1"
+            };
+            let changed = db.execute(
+                &format!(
+                    "UPDATE downloads SET position = (SELECT {edge} FROM downloads)
+                     WHERE id = ?"
+                ),
+                [id],
+            )?;
+            if changed == 0 {
+                return Err(not_found(id));
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// Downloads from this address, or that have or will have this file. Files from inside
+    /// archives share their address, so they only count by name.
+    pub async fn find_same(&self, url: &str, file: Option<&Path>) -> Result<Vec<Download>> {
+        let url = url.to_owned();
+        let text = |part: Option<&std::ffi::OsStr>| part?.to_str().map(str::to_owned);
+        let directory = text(file.and_then(Path::parent).map(Path::as_os_str));
+        let name = text(file.and_then(Path::file_name));
+        self.run(move |db| {
+            let mut statement = db.prepare(&select(
+                "WHERE (d.url = ? AND d.part IS NULL)
+                    OR (d.directory = ? COLLATE NOCASE AND d.file_name = ? COLLATE NOCASE)
+                 ORDER BY d.id DESC",
+            ))?;
+            let rows = statement.query_map(params![url, directory, name], read_download)?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+
+    /// Downloads of a queue that are in the given state, in their order.
+    pub async fn in_queue(&self, queue: QueueId, state: State) -> Result<Vec<DownloadId>> {
+        self.run(move |db| {
+            let mut statement = db.prepare_cached(
+                "SELECT id FROM downloads WHERE queue = ? AND state = ? ORDER BY position, id",
+            )?;
+            let rows = statement.query_map(params![queue, state.as_str()], |row| row.get(0))?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+
+    pub async fn queues(&self) -> Result<Vec<Queue>> {
+        self.run(|db| {
+            let mut statement = db.prepare_cached(
+                "SELECT id, name, max_active, running, decided_at, start, stop, days, when_done
+                 FROM queues ORDER BY id",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok(Queue {
+                    id: row.get(0)?,
+                    settings: QueueSettings {
+                        name: row.get(1)?,
+                        max_active: row.get(2)?,
+                        schedule: Schedule {
+                            start: row.get(5)?,
+                            stop: row.get(6)?,
+                            days: row.get(7)?,
+                        },
+                        when_done: WhenDone::parse(&row.get::<_, String>(8)?).unwrap_or_default(),
+                    },
+                    running: row.get(3)?,
+                    decided_at: row.get(4)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+
+    pub async fn add_queue(&self, queue: QueueSettings) -> Result<QueueId> {
+        self.run(move |db| {
+            db.execute(
+                "INSERT INTO queues
+                    (name, max_active, running, decided_at, start, stop, days, when_done)
+                 VALUES (?, ?, 1, 0, ?, ?, ?, ?)",
+                params![
+                    queue.name,
+                    queue.max_active,
+                    queue.schedule.start,
+                    queue.schedule.stop,
+                    queue.schedule.days,
+                    queue.when_done.as_str(),
+                ],
+            )?;
+            Ok(db.last_insert_rowid())
+        })
+        .await
+    }
+
+    pub async fn change_queue(&self, id: QueueId, queue: QueueSettings) -> Result<()> {
+        self.run(move |db| {
+            db.execute(
+                "UPDATE queues SET name = ?, max_active = ?, start = ?, stop = ?, days = ?,
+                    when_done = ? WHERE id = ?",
+                params![
+                    queue.name,
+                    queue.max_active,
+                    queue.schedule.start,
+                    queue.schedule.stop,
+                    queue.schedule.days,
+                    queue.when_done.as_str(),
+                    existing_queue(db, id)?,
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn set_running(&self, id: QueueId, running: bool, decided_at: i64) -> Result<()> {
+        self.run(move |db| {
+            db.execute(
+                "UPDATE queues SET running = ?, decided_at = ? WHERE id = ?",
+                params![running, decided_at, existing_queue(db, id)?],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    /// Deletes a queue. Its downloads move to the main queue.
+    pub async fn remove_queue(&self, id: QueueId) -> Result<()> {
+        self.run(move |db| {
+            let transaction = db.transaction()?;
+            existing_queue(&transaction, id)?;
+            transaction.execute(
+                "UPDATE downloads SET queue = ? WHERE queue = ?",
+                [MAIN_QUEUE, id],
+            )?;
+            transaction.execute("DELETE FROM queues WHERE id = ?", [id])?;
+            Ok(transaction.commit()?)
+        })
+        .await
     }
 
     async fn set_column(
@@ -528,6 +765,94 @@ impl Store {
         .await
     }
 
+    /// Remembers what adapters are called, also for the time when they are gone.
+    pub async fn name_interfaces(&self, names: Vec<(String, String)>) -> Result<()> {
+        self.run(move |db| {
+            let transaction = db.transaction()?;
+            for (id, name) in names {
+                transaction.execute(
+                    "INSERT INTO interface_names (id, name) VALUES (?1, ?2)
+                     ON CONFLICT (id) DO UPDATE SET name = ?2",
+                    params![id, name],
+                )?;
+            }
+            Ok(transaction.commit()?)
+        })
+        .await
+    }
+
+    pub async fn add_statistics(
+        &self,
+        day: Date,
+        new: DayStatistics,
+        hosts: Vec<(String, u64)>,
+    ) -> Result<()> {
+        self.run(move |db| {
+            let day = day_number(day);
+            let transaction = db.transaction()?;
+            transaction.execute(
+                "INSERT INTO days (day, bytes, seconds, peak, saved) VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (day) DO UPDATE SET bytes = bytes + ?2, seconds = seconds + ?3,
+                    peak = MAX(peak, ?4), saved = saved + ?5",
+                params![
+                    day,
+                    new.bytes as i64,
+                    new.seconds as i64,
+                    new.peak as i64,
+                    new.saved as i64
+                ],
+            )?;
+            for (host, bytes) in hosts {
+                transaction.execute(
+                    "INSERT INTO host_traffic (host, day, bytes) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (host, day) DO UPDATE SET bytes = bytes + ?3",
+                    params![host, day, bytes as i64],
+                )?;
+            }
+            Ok(transaction.commit()?)
+        })
+        .await
+    }
+
+    pub async fn statistics(&self, since: Date, hosts: u32) -> Result<Statistics> {
+        self.run(move |db| {
+            let since = day_number(since);
+            let mut days = db.prepare(
+                "SELECT day, bytes, seconds, peak, saved FROM days WHERE day >= ? ORDER BY day",
+            )?;
+            let days = days.query_map([since], |row| {
+                let number = |i| row.get::<_, i64>(i).map(|n| n as u64);
+                let statistics = DayStatistics {
+                    bytes: number(1)?,
+                    seconds: number(2)?,
+                    peak: number(3)?,
+                    saved: number(4)?,
+                };
+                Ok((date_of(row.get(0)?), statistics))
+            })?;
+            let named = |row: &Row<'_>| Ok((row.get(0)?, row.get::<_, i64>(1)? as u64));
+            let mut interfaces = db.prepare(
+                "SELECT COALESCE(n.name, t.interface), SUM(t.bytes) FROM traffic t
+                 LEFT JOIN interface_names n ON n.id = t.interface
+                 WHERE t.day >= ? GROUP BY 1 ORDER BY 2 DESC",
+            )?;
+            let mut top = db.prepare(
+                "SELECT host, SUM(bytes) FROM host_traffic WHERE day >= ?
+                 GROUP BY host ORDER BY 2 DESC LIMIT ?",
+            )?;
+            Ok(Statistics {
+                days: days.collect::<rusqlite::Result<_>>()?,
+                interfaces: interfaces
+                    .query_map([since], named)?
+                    .collect::<rusqlite::Result<_>>()?,
+                hosts: top
+                    .query_map(params![since, hosts], named)?
+                    .collect::<rusqlite::Result<_>>()?,
+            })
+        })
+        .await
+    }
+
     /// What was learned about a server, unless that is too long ago.
     pub async fn known_host(&self, host: &str) -> Result<KnownHost> {
         let host = host.to_owned();
@@ -614,6 +939,22 @@ fn day_number(date: Date) -> i64 {
     i64::from(date.year) * 10_000 + i64::from(date.month) * 100 + i64::from(date.day)
 }
 
+fn date_of(day_number: i64) -> Date {
+    Date {
+        year: (day_number / 10_000) as u16,
+        month: (day_number / 100 % 100) as u16,
+        day: (day_number % 100) as u16,
+    }
+}
+
+/// Checks that a queue exists; 0 stands for the main queue.
+fn existing_queue(db: &Connection, id: QueueId) -> Result<QueueId> {
+    let id = if id == 0 { MAIN_QUEUE } else { id };
+    db.query_row("SELECT id FROM queues WHERE id = ?", [id], |row| row.get(0))
+        .optional()?
+        .ok_or_else(|| Error::new(ErrorKind::NotFound, format!("there is no queue {id}")))
+}
+
 fn closed() -> Error {
     Error::new(ErrorKind::Database, "the database is closed")
 }
@@ -697,7 +1038,8 @@ fn select(rest: &str) -> String {
             d.error_kind, d.error_message, d.total, d.resumable, d.etag, d.last_modified,
             d.connections, d.speed_limit, d.created_at, d.completed_at,
             (SELECT COALESCE(SUM(written - start), 0) FROM segments WHERE download_id = d.id),
-            d.mirrors, d.checksum, d.sequential, d.part, d.validated_host
+            d.mirrors, d.checksum, d.sequential, d.part, d.validated_host, d.queue,
+            d.position, d.overwrite, d.sort, d.extra
          FROM downloads d {rest}"
     )
 }
@@ -750,6 +1092,11 @@ fn read_download(row: &Row<'_>) -> rusqlite::Result<Download> {
             .transpose()
             .map_err(|_| invalid(21, "bad archive part"))?,
         validated_host: row.get(22)?,
+        queue: row.get(23)?,
+        position: row.get(24)?,
+        overwrite: row.get(25)?,
+        sort: row.get(26)?,
+        extra: row.get(27)?,
     })
 }
 
@@ -839,6 +1186,107 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
         panic!("database stayed locked");
+    }
+
+    #[tokio::test]
+    async fn queues_keep_order_and_survive_their_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).await.unwrap();
+        let settings = QueueSettings {
+            name: "شب".into(),
+            max_active: 2,
+            schedule: Schedule {
+                start: Some(120),
+                stop: None,
+                days: 3,
+            },
+            when_done: WhenDone::Sleep,
+        };
+        let night = store.add_queue(settings.clone()).await.unwrap();
+        store.set_running(night, false, 77).await.unwrap();
+        let queues = store.queues().await.unwrap();
+        assert_eq!((queues[0].id, queues[0].running), (MAIN_QUEUE, true));
+        assert_eq!(queues[1].settings, settings);
+        assert_eq!((queues[1].running, queues[1].decided_at), (false, 77));
+
+        let (a, b, c) = (add(&store).await, add(&store).await, add(&store).await);
+        for id in [a, b, c] {
+            store.set_queue(id, night).await.unwrap();
+            store.set_state(id, State::Waiting, None).await.unwrap();
+        }
+        store.set_place(c, true).await.unwrap();
+        store.set_place(a, false).await.unwrap();
+        let waiting = |queue| store.in_queue(queue, State::Waiting);
+        assert_eq!(waiting(night).await.unwrap(), [c, b, a]);
+        assert!(store.set_queue(a, 99).await.is_err());
+        store.remove_queue(night).await.unwrap();
+        assert_eq!(waiting(MAIN_QUEUE).await.unwrap(), [c, b, a]);
+        assert_eq!(store.queues().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn statistics_add_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).await.unwrap();
+        let day = |day| Date {
+            year: 2026,
+            month: 5,
+            day,
+        };
+        let new = DayStatistics {
+            bytes: 100,
+            seconds: 5,
+            peak: 30,
+            saved: 1,
+        };
+        let hosts = |n| vec![("a.example".to_owned(), n), ("b.example".to_owned(), 5)];
+        store.add_statistics(day(1), new, hosts(1)).await.unwrap();
+        store.add_statistics(day(2), new, hosts(2)).await.unwrap();
+        let slower = DayStatistics { peak: 20, ..new };
+        store
+            .add_statistics(day(2), slower, hosts(2))
+            .await
+            .unwrap();
+        store
+            .add_traffic(day(2), vec![("id".into(), 9)])
+            .await
+            .unwrap();
+        store
+            .name_interfaces(vec![("id".into(), "Wi-Fi".into())])
+            .await
+            .unwrap();
+        let found = store.statistics(day(2), 1).await.unwrap();
+        let sum = DayStatistics {
+            bytes: 200,
+            seconds: 10,
+            peak: 30,
+            saved: 2,
+        };
+        assert_eq!(found.days, [(day(2), sum)]);
+        assert_eq!(found.hosts, [("b.example".to_owned(), 10)]);
+        assert_eq!(found.interfaces, [("Wi-Fi".to_owned(), 9)]);
+    }
+
+    #[tokio::test]
+    async fn the_same_address_or_file_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).await.unwrap();
+        let new = |url: &str, name: &str| NewDownload {
+            url: url.into(),
+            directory: "C:\\dl".into(),
+            file_name: Some(name.into()),
+            ..NewDownload::default()
+        };
+        let a = store.add(new("http://h/a", "a.zip")).await.unwrap();
+        let part = add(&store).await;
+        let find = async |url: &str, file: &str| {
+            let file = Some(file).filter(|f| !f.is_empty()).map(Path::new);
+            let found = store.find_same(url, file).await.unwrap();
+            found.iter().map(|d| d.id).collect::<Vec<_>>()
+        };
+        assert_eq!(find("http://h/a", "").await, [a], "not {part}");
+        assert_eq!(find("http://h/b", "c:\\DL\\A.zip").await, [a]);
+        assert!(find("http://h/b", "C:\\dl\\b.zip").await.is_empty());
     }
 
     #[tokio::test]

@@ -12,6 +12,13 @@ pub struct UiError {
 pub type UiResult<T> = Result<T, UiError>;
 
 impl UiError {
+    pub fn new(kind: &'static str, message: impl ToString) -> Self {
+        Self {
+            kind,
+            message: message.to_string(),
+        }
+    }
+
     pub fn input(message: impl Into<String>) -> Self {
         Self {
             kind: "invalid_input",
@@ -42,6 +49,8 @@ impl From<vela_engine::Error> for UiError {
         }
     }
 }
+
+impl std::error::Error for UiError {}
 
 impl std::fmt::Display for UiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

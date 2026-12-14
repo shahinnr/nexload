@@ -1,7 +1,8 @@
 # Vela
 
-A download manager for Windows. Work in progress: the download engine, the desktop app and a
-command line tool exist; queues, browser integration and more are still to come. See [`SPEC.md`](SPEC.md) for the goal,
+A download manager for Windows. Work in progress: the download engine, the desktop app with
+queues and schedules, and a command line tool exist; browser integration, videos and the phone
+are still to come. See [`SPEC.md`](SPEC.md) for the goal,
 [`docs/PLAN.md`](docs/PLAN.md) for progress and
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it works.
 
@@ -32,13 +33,16 @@ pnpm tauri dev
 | Ctrl+, | Settings |
 | Space, Enter, Delete | Pause or resume, open or show details, remove |
 
+Links can also be dropped onto the window. *Add several links* takes any text or text file with
+links in it, and patterns such as `https://example.com/file[001-100].zip`.
+
 Closing the window leaves the program running next to the clock. Its data is in
 `%LOCALAPPDATA%\Vela`; the environment variable `VELA_DATA_DIR` selects another folder, for
 trying things out without touching your own list.
 
 To work on the design without the Rust part, run `pnpm dev` and open
-<http://localhost:1420>. It shows made-up downloads; add `?fa`, `?dark`, `?many`, `?empty` or
-`?quick` to the address.
+<http://localhost:1420>. It shows made-up downloads; add `?fa`, `?dark`, `?many`, `?empty`,
+`?quick` or `?countdown` to the address.
 
 ## The command line tool
 
