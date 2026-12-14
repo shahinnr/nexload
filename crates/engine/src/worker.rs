@@ -1,0 +1,188 @@
+//! One connection downloading one segment.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use http_body_util::BodyExt;
+use hyper::body::Body;
+use hyper::header::HeaderMap;
+use tokio::sync::mpsc;
+use tokio::time::{Instant, sleep_until};
+use tokio_util::sync::CancellationToken;
+use url::Url;
+
+use crate::http::{Connection, Fetch, HttpClient, Response, Validators, check_response, stalled};
+use crate::segment::{Lease, SegmentId};
+use crate::writer::Command;
+use crate::{Error, ErrorKind, Result};
+
+/// Buffered data is written at least this often, so progress stays visible and little is
+/// lost in a crash even on slow connections.
+const MAX_BUFFER_AGE: Duration = Duration::from_millis(500);
+
+/// What all connections of a download have in common.
+pub(crate) struct Transfer {
+    pub http: Arc<HttpClient>,
+    /// The address the user gave.
+    pub source: Url,
+    /// The address after redirects, used for requests.
+    pub url: Url,
+    pub headers: HeaderMap,
+    pub total: Option<u64>,
+    pub validators: Validators,
+    /// False if the server only delivers whole files.
+    pub ranges: bool,
+    pub write_buffer: usize,
+    pub read_timeout: Duration,
+    pub commands: mpsc::Sender<Command>,
+    /// Bytes received from the network, for measuring speed.
+    pub received: AtomicU64,
+}
+
+pub(crate) struct WorkerDone {
+    pub slot: usize,
+    pub segment: SegmentId,
+    pub ended: Ended,
+    /// At least one byte arrived.
+    pub progressed: bool,
+    /// Present if the connection can serve another request.
+    pub connection: Option<Connection>,
+}
+
+#[derive(Debug)]
+pub(crate) enum Ended {
+    /// Everything up to the end of the segment was handed to the writer.
+    Finished,
+    /// Stopped on request.
+    Stopped,
+    Failed(Error),
+}
+
+pub(crate) struct Worker {
+    pub transfer: Arc<Transfer>,
+    pub slot: usize,
+    pub lease: Lease,
+    pub connection: Option<Connection>,
+    /// A response that already started, see [`crate::http::Probe::whole`].
+    pub whole: Option<Response>,
+    pub stop: CancellationToken,
+}
+
+impl Worker {
+    pub async fn run(mut self) {
+        let mut position = self.lease.start;
+        let mut buffer = Vec::new();
+        let result = self.download(&mut position, &mut buffer).await;
+        // Keep whatever arrived, however the transfer ended.
+        let flushed = self.flush(&mut buffer, position).await;
+        let (ended, connection) = match (result, flushed) {
+            (Ok(result), Ok(())) => result,
+            (Err(error), _) | (_, Err(error)) => (Ended::Failed(error), None),
+        };
+        let done = WorkerDone {
+            slot: self.slot,
+            segment: self.lease.segment,
+            ended,
+            progressed: position > self.lease.start,
+            connection,
+        };
+        // Goes through the writer so that it arrives after our last write. If the writer
+        // is gone, the coordinator notices by itself.
+        let _ = self.transfer.commands.send(Command::Forward(done)).await;
+    }
+
+    async fn download(
+        &mut self,
+        position: &mut u64,
+        buffer: &mut Vec<u8>,
+    ) -> Result<(Ended, Option<Connection>)> {
+        let transfer = self.transfer.clone();
+        let range = transfer.ranges.then(|| (*position, self.lease.end()));
+        let response = match self.whole.take() {
+            Some(response) => response,
+            None => {
+                let fetch = Fetch {
+                    url: &transfer.url,
+                    credentials_for: &transfer.source,
+                    headers: &transfer.headers,
+                    range,
+                    if_range: transfer.validators.if_range(),
+                };
+                tokio::select! {
+                    biased;
+                    () = self.stop.cancelled() => return Ok((Ended::Stopped, None)),
+                    response = transfer.http.fetch(&fetch, self.connection.take()) => response?,
+                }
+            }
+        };
+        check_response(&response.head, range, transfer.total, &transfer.validators)?;
+
+        let mut body = response.body;
+        let mut flush_at = Instant::now() + MAX_BUFFER_AGE;
+        loop {
+            // Read on every round: another connection may have taken the tail over.
+            let end = self.lease.end();
+            if *position >= end {
+                // Unread data would have to be thrown away before the next request, so
+                // only a fully read response leaves a usable connection.
+                let reusable = body.is_end_stream();
+                return Ok((Ended::Finished, reusable.then_some(response.connection)));
+            }
+            let frame = tokio::select! {
+                biased;
+                () = self.stop.cancelled() => return Ok((Ended::Stopped, None)),
+                () = sleep_until(flush_at), if !buffer.is_empty() => {
+                    self.flush(buffer, *position).await?;
+                    flush_at = Instant::now() + MAX_BUFFER_AGE;
+                    continue;
+                }
+                frame = stalled(transfer.read_timeout, body.frame()) => frame?,
+            };
+            let Some(frame) = frame else {
+                if transfer.total.is_none() {
+                    return Ok((Ended::Finished, None));
+                }
+                return Err(Error::new(
+                    ErrorKind::Network,
+                    "the server ended the transfer early",
+                ));
+            };
+            let frame = frame.map_err(|e| Error::network("connection lost", &e))?;
+            let Some(data) = frame.data_ref() else {
+                continue;
+            };
+            transfer
+                .received
+                .fetch_add(data.len() as u64, Ordering::Relaxed);
+            let useful = (data.len() as u64).min(end - *position) as usize;
+            if buffer.is_empty() {
+                buffer.reserve_exact(transfer.write_buffer);
+                flush_at = Instant::now() + MAX_BUFFER_AGE;
+            }
+            buffer.extend_from_slice(&data[..useful]);
+            *position += useful as u64;
+            self.lease.set_received(*position);
+            if buffer.len() >= transfer.write_buffer {
+                self.flush(buffer, *position).await?;
+            }
+        }
+    }
+
+    /// Hands the buffer, which ends at `position`, to the writer.
+    async fn flush(&self, buffer: &mut Vec<u8>, position: u64) -> Result<()> {
+        if buffer.is_empty() {
+            return Ok(());
+        }
+        let data = std::mem::take(buffer);
+        self.transfer
+            .commands
+            .send(Command::Write {
+                segment: self.lease.segment,
+                offset: position - data.len() as u64,
+                data,
+            })
+            .await
+            .map_err(|_| Error::new(ErrorKind::Disk, "the file writer stopped"))
+    }
+}

@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/engine", "crates/cli", "testserver"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.lints.rust]
+# Unsafe code is only allowed in the platform module, which opts in explicitly.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+await_holding_lock = "warn"
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+lto = "thin"

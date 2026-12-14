@@ -1,0 +1,20 @@
+[package]
+name = "vela-testserver"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes = "1.12.2"
+futures-util = "0.3.34"
+http-body-util = "0.1.5"
+httpdate = "1.0.3"
+hyper = { version = "1.13.1", features = ["server", "http1"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs", "pem"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "tls12"] }
+url = "2.5.9"

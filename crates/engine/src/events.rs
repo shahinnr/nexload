@@ -1,0 +1,104 @@
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+use crate::{DownloadId, Error, SegmentProgress, State};
+
+/// Something a front end may want to show. Subscribe with [`crate::Engine::subscribe`].
+#[derive(Debug, Clone)]
+pub enum Event {
+    Added {
+        id: DownloadId,
+    },
+    Removed {
+        id: DownloadId,
+    },
+    StateChanged {
+        id: DownloadId,
+        state: State,
+        error: Option<Error>,
+    },
+    /// The name, size and resumability are known now.
+    Prepared {
+        id: DownloadId,
+    },
+    /// Sent about ten times per second while a download is active.
+    Progress(Progress),
+    /// A connection failed and will try again.
+    Retrying {
+        id: DownloadId,
+        delay: Duration,
+        error: Error,
+    },
+    /// The computer is offline. The download continues by itself later.
+    WaitingForNetwork {
+        id: DownloadId,
+    },
+    /// Earlier progress could not be used, so the download starts from zero.
+    Restarted {
+        id: DownloadId,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct Progress {
+    pub id: DownloadId,
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub bytes_per_second: u64,
+    pub connections: usize,
+    /// Empty if the server does not support ranges.
+    pub segments: Vec<SegmentProgress>,
+}
+
+impl Progress {
+    pub fn remaining_time(&self) -> Option<Duration> {
+        let left = self.total?.checked_sub(self.downloaded)?;
+        (self.bytes_per_second > 0)
+            .then(|| Duration::from_secs_f64(left as f64 / self.bytes_per_second as f64))
+    }
+}
+
+/// Average speed over the last few seconds.
+#[derive(Debug, Default)]
+pub(crate) struct SpeedMeter {
+    samples: VecDeque<(Instant, u64)>,
+}
+
+impl SpeedMeter {
+    const WINDOW: Duration = Duration::from_secs(3);
+
+    /// Records the running byte count and returns the speed in bytes per second.
+    pub fn update(&mut self, now: Instant, total_bytes: u64) -> u64 {
+        self.samples.push_back((now, total_bytes));
+        while self.samples.len() > 2 && now - self.samples[1].0 >= Self::WINDOW {
+            self.samples.pop_front();
+        }
+        let (since, bytes) = self.samples[0];
+        let elapsed = (now - since).as_secs_f64();
+        if elapsed <= 0.0 {
+            return 0;
+        }
+        (total_bytes.saturating_sub(bytes) as f64 / elapsed).round() as u64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speed_follows_recent_traffic_only() {
+        let mut meter = SpeedMeter::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(meter.update(at(0), 0), 0);
+        for i in 1..=50 {
+            assert_eq!(meter.update(at(i * 100), i * 100), 1000);
+        }
+        // Traffic stops; after the window has passed, so does the reported speed.
+        for i in 51..=90 {
+            meter.update(at(i * 100), 5000);
+        }
+        assert_eq!(meter.update(at(9100), 5000), 0);
+    }
+}
