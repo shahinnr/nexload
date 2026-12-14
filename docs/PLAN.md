@@ -10,7 +10,7 @@ until the milestone status table says so.
 |---|-----------|--------|
 | 0 | Toolchain check | Done |
 | 1 | Engine core | Done (2026-12-14) |
-| 2 | Engine intelligence | Not started |
+| 2 | Engine intelligence | Done (2026-12-14), except the test with two real adapters |
 | 3 | Desktop app | Not started |
 | 4 | Management | Not started |
 | 5 | Browser integration | Not started |
@@ -53,7 +53,12 @@ Crates are created in the milestone that needs them, not as empty placeholders.
 
 | Module | Responsibility |
 |--------|----------------|
-| `source` | Planned for M2, together with mirrors: a trait for "something that yields byte ranges", the extension point for other protocols |
+| `source` | One address of a file, which yields byte ranges: the extension point for other protocols. Checks that mirrors have the same file |
+| `pool` | Chooses between mirrors, server addresses and interfaces by measured speed |
+| `adaptive`, `limits`, `smart` | Number of connections, connection and speed limits, smart mode |
+| `network` | Rules for interfaces, traffic counts, data caps |
+| `dns` | System resolver, DNS over HTTPS, cache |
+| `checksum`, `metalink`, `zip` | Verifying files, lists of mirrors, files in remote archives |
 | `http` | Connecting, TLS, redirects, proxies, probing |
 | `segment` | Pure segment map: split, steal, complete. No I/O, so it can be property-tested |
 | `job` | Per-download coordinator: owns the segment map and assigns work to workers |
@@ -116,7 +121,13 @@ These are points where the spec is inaccurate, conflicts with itself, or hides a
    imported. The fallback web page will also show a certificate warning. The transport
    for these two clients needs a separate decision before M7.
 6. **System proxy (3.1), affects M1.** Static Windows proxy settings are straightforward.
-   Automatic configuration scripts (PAC) need WinHTTP and are planned for M2.
+   Automatic configuration scripts (PAC) need WinHTTP. **Done in M2**, without automatic
+   discovery (WPAD).
+7. **Adding connections one at a time (3.3), affects M2.** Reaching 16 that way takes longer
+   than many downloads. **Done in M2** by doubling first and halving failed steps, see
+   `ARCHITECTURE.md`.
+8. **End game by percentage (3.4), affects M2.** Five percent of a large file is still a lot
+   of work, and of a small one nothing. **Done in M2** with remaining time instead.
 
 ## Milestone 1 in steps
 
@@ -141,7 +152,7 @@ workspace builds in release mode, and the work is committed.
 
 Not in M1: adaptive connection count (a fixed number is used), end-game, mirrors, speed
 limits and multiple interfaces. All of these are M2. Optional checksum verification (3.7)
-has no milestone in the spec; it is planned for M2 as well.
+has no milestone in the spec; it was done in M2 as well.
 
 ## Later milestones
 

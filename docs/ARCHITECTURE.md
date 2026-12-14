@@ -45,6 +45,94 @@ counted twice.
 A connection whose segment was cut short must be closed, because unread data would still
 arrive on it. A connection that reads its response to the end is reused.
 
+## How many connections
+
+`adaptive.rs` measures the total speed, adds connections, and measures again. A step stays
+only if each added connection brought at least 5 percent, or half of what perfect scaling
+would give if that is less. The result is stored per host for 30 days.
+
+The spec suggests adding one connection at a time. We start by doubling (4, 8, 16) instead:
+a step needs about 2 seconds of measuring, so going from 4 to 16 one by one would take 24
+seconds, longer than many downloads. A step that does not pay off is undone and tried again
+at half the size, so the result is as fine-grained.
+
+Any 429, 503, refusal or repeated reset counts as push-back: the number drops at once and
+is left alone for 30 seconds. This is deliberately cautious. On a server that cuts
+connections for other reasons, a high fixed number is faster, see
+[`BENCHMARKS.md`](BENCHMARKS.md).
+
+**Slow connections.** A connection below 30 percent of the median for 3 seconds is replaced,
+judged only from its third second on. It is compared only with connections that go the same
+way (same address of the file, same network interface), since a phone is naturally slower
+than fibre. If replacing does not help, it happens less and less often.
+
+**End game.** The spec triggers on the last few percent of the file. We trigger on time:
+when a connection has nothing left to divide, it fetches a second copy of a segment whose
+own connection needs more than a second to finish. The first copy to finish stops the other.
+
+**Speed limits** are token buckets: one per download, one for everything, one for smart mode
+and one per metered interface. Received data passes them in pieces of 16 KB *before* it is
+recorded. Recording a whole read first, which can be 400 KB, made slow downloads jump.
+
+## Where data comes from
+
+A connection follows a path: an address of the file (`source.rs`), one of the servers
+behind that address, and a network interface. Each of the three choices is a `Pool`
+(`pool.rs`), which tries every entry once and then shares out connections by measured
+speed. When a new entry turns up while all connections are busy, some are moved over.
+
+`Coordinator::reroute` handles failures. Whatever never delivered anything is suspected
+first and dropped if there is an alternative. Only if no part of the path can be blamed
+does the failure count against the download itself.
+
+- **Mirrors** are used only if there is evidence that they hold the same file: equal size
+  and an equal ETag or date, or a known checksum. Size alone is not accepted. They never
+  see cookies, tokens or the referring page.
+- **Servers.** All addresses of a host are used. Each response is checked like any other,
+  so a server with an outdated copy is dropped without harm. Bad ones are avoided for 10
+  minutes.
+- **Interfaces** beyond the preferred one are used only if the user turns that on, and VPN
+  and direct connections are not combined unless that is allowed separately. Connections
+  through the preferred interface are not bound to it, so the system's routes still apply.
+  The others use `IP_UNICAST_IF` as well as binding the source address, because Windows may
+  otherwise still choose the route with the lowest metric.
+- **Interfaces a server refuses.** If a server answers 401, 403, 404 or 410 only over an
+  extra interface, that interface is dropped for the download. If the download then
+  succeeds, the host is remembered for 30 days.
+
+Behind a proxy only one interface is used, and servers are not chosen, because the proxy
+does that.
+
+`Source` is also the extension point for other protocols: workers only ask it for a range
+of the file and do not know about HTTP requests.
+
+### Data caps
+
+Bytes are counted at the TCP level, in both directions, for the interface that owns the
+connection's local address. That includes headers and encryption, but not packet headers or
+retransmissions, so a provider counts a few percent more. DNS lookups by the system and
+other programs are not counted.
+
+When a cap is used up, the interface is taken out within a tenth of a second. What is on
+its way by then still arrives, so a cap can be exceeded slightly. If no interface is left,
+the download pauses with a reason. It does not continue by itself yet; that belongs to the
+queue in M4. Traffic through a proxy on this computer cannot be assigned to an adapter and
+is not capped.
+
+### Encrypted DNS
+
+`dns.rs` speaks RFC 8484 itself. If the service fails, downloads fail too; falling back to
+the system's DNS would silently undo what the user asked for. Built-in providers are
+addressed by IP. A custom service with a name is looked up through the system once.
+
+### Files in remote archives
+
+A file inside a ZIP archive is an ordinary download with an offset, so it gets several
+connections, resuming and mirrors for free. After the last byte it is unpacked, checked
+against its CRC and size, and only then renamed. The archive's ETag or date is stored when
+the file is added. If the archive changes afterwards, the stored offset would point at
+something else, so the download fails with `RemoteChanged`.
+
 ## Failures
 
 `retry::reaction` sorts errors into four groups:
@@ -114,6 +202,10 @@ versions the program does not start.
 ## Known gaps
 
 - `Set-Cookie` in redirects is ignored.
-- Proxy auto-configuration scripts (PAC) are not supported.
-- The `Source` abstraction for other protocols arrives with mirrors in M2; today HTTP is
-  called directly from `job.rs` and `worker.rs`.
+- Proxy scripts (PAC) are used when their address is set in Windows. Automatic discovery
+  (WPAD) is not, because it can delay the first download by seconds. Only the first proxy
+  a script names is tried.
+- "Playable" is an estimate: 2 percent of the file, plus the last 1 percent for MP4. An MP4
+  index larger than that is not noticed.
+- Binding to a second real adapter was not verified on hardware, see
+  [`TESTING.md`](TESTING.md).

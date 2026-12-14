@@ -488,7 +488,7 @@ async fn work_moves_on_when_an_interface_disappears() {
 }
 
 #[tokio::test]
-async fn data_caps_pause_a_download_or_move_it() {
+async fn a_used_up_data_cap_pauses_the_download() {
     let server = TestServer::start_on(&[[127, 0, 0, 2]]).await;
     let mut spec = FileSpec::new(10 * MB);
     spec.connection_bps = Some(MB / 2);
@@ -517,6 +517,29 @@ async fn data_caps_pause_a_download_or_move_it() {
     settings.caps.clear();
     bench.engine.set_network(settings);
     assert_complete(&bench.run(id).await, &spec);
+}
+
+#[tokio::test]
+async fn work_moves_on_when_a_data_cap_is_used_up() {
+    let server = TestServer::start_on(&[[127, 0, 0, 2]]).await;
+    let mut spec = FileSpec::new(16 * MB);
+    spec.connection_bps = Some(MB / 2);
+    let url = server.add("/file", spec.clone());
+    let platform = FakePlatform::with(&[("lan", LAN), ("phone", PHONE)]);
+    let bench = Bench::with(|c| c.platform = platform).await;
+    let mut settings = bonding();
+    let cap = DataCap {
+        day: Some(2 * MB),
+        ..DataCap::default()
+    };
+    settings.caps.insert("phone".into(), cap);
+    bench.engine.set_network(settings);
+    let id = bench.add(&url, |_| {}).await;
+    assert_complete(&bench.run(id).await, &spec);
+    let phone = bench.engine.interfaces().remove(1);
+    assert_eq!(phone.remaining, Some(0));
+    let used = phone.used.day;
+    assert!((2 * MB..3 * MB).contains(&used), "{used}");
 }
 
 #[tokio::test]
