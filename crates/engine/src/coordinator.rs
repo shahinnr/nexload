@@ -286,8 +286,8 @@ impl<'a> Coordinator<'a> {
             controller: Controller::new(
                 settings.connections,
                 start,
-                config
-                    .max_per_host
+                job.budget
+                    .max_per_host()
                     .saturating_mul(hosts)
                     .min(MAX_CONNECTIONS),
                 Tuning::default(),

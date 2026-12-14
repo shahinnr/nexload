@@ -9,7 +9,7 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -215,8 +215,8 @@ impl AsyncWrite for Counted {
 #[derive(Debug)]
 pub(crate) struct HttpClient {
     tls: Arc<ClientConfig>,
-    proxy: ProxySetting,
-    resolver: Arc<CachedResolver>,
+    /// Can change while downloads run; new connections follow.
+    route_setup: RwLock<(ProxySetting, Arc<CachedResolver>)>,
     /// Counts the traffic of each interface.
     network: Arc<Network>,
     /// Bytes received over all connections.
@@ -257,8 +257,7 @@ impl HttpClient {
         tls.alpn_protocols = vec![b"http/1.1".to_vec()];
         Ok(Self {
             tls: Arc::new(tls),
-            proxy: config.proxy.clone(),
-            resolver,
+            route_setup: RwLock::new((config.proxy.clone(), resolver)),
             network,
             received: Arc::default(),
             avoided: Mutex::default(),
@@ -269,6 +268,22 @@ impl HttpClient {
             connect_timeout: config.connect_timeout,
             response_timeout: config.read_timeout,
         })
+    }
+
+    /// Changes how connections are made from now on.
+    pub fn set_route(&self, proxy: ProxySetting, resolver: Arc<CachedResolver>) {
+        let mut setup = self
+            .route_setup
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *setup = (proxy, resolver);
+    }
+
+    fn route_setup(&self) -> (ProxySetting, Arc<CachedResolver>) {
+        self.route_setup
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Bytes received over all connections since the start.
@@ -284,7 +299,8 @@ impl HttpClient {
             return Ok(Vec::new());
         }
         let host = origin(url).1;
-        let all = self.resolver.resolve(&host).await?;
+        let resolver = self.route_setup().1;
+        let all = resolver.resolve(&host).await?;
         let mut avoided = self.avoided.lock().unwrap_or_else(PoisonError::into_inner);
         avoided.retain(|_, since| since.elapsed() < AVOID_ADDRESS);
         let good: Vec<IpAddr> = all
@@ -304,9 +320,9 @@ impl HttpClient {
     }
 
     async fn proxy_for(&self, url: &Url) -> Result<Option<Proxy>> {
-        match &self.proxy {
+        match self.route_setup().0 {
             ProxySetting::Direct => return Ok(None),
-            ProxySetting::Manual(proxy) => return Ok(Some(proxy.clone())),
+            ProxySetting::Manual(proxy) => return Ok(Some(proxy)),
             ProxySetting::System => {}
         }
         // Like in browsers, a script has priority over the fixed setting.
@@ -609,7 +625,7 @@ impl HttpClient {
         let interface = route.interface.as_ref();
         let mut addresses = match &route.address {
             Some((only_for, address)) if only_for == host => vec![*address],
-            _ => self.resolver.resolve(host).await?,
+            _ => self.route_setup().1.resolve(host).await?,
         };
         addresses.retain(|a| interface.is_none_or(|i| i.speaks(a)));
         let mut attempts: FuturesUnordered<_> = alternate_families(addresses)

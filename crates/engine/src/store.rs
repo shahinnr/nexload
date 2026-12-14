@@ -72,6 +72,12 @@ const MIGRATIONS: &[&str] = &[
         PRIMARY KEY (interface, day)
     ) WITHOUT ROWID;
 ",
+    "
+    CREATE TABLE settings (
+        name  TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    ) WITHOUT ROWID;
+",
 ];
 
 /// Servers change, so what was learned about them is used for 30 days.
@@ -450,6 +456,31 @@ impl Store {
                     host,
                     id
                 ],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn setting(&self, name: &str) -> Result<Option<String>> {
+        let name = name.to_owned();
+        self.run(move |db| {
+            Ok(db
+                .query_row("SELECT value FROM settings WHERE name = ?", [name], |row| {
+                    row.get(0)
+                })
+                .optional()?)
+        })
+        .await
+    }
+
+    pub async fn save_setting(&self, name: &str, value: String) -> Result<()> {
+        let name = name.to_owned();
+        self.run(move |db| {
+            db.execute(
+                "INSERT INTO settings (name, value) VALUES (?1, ?2)
+                 ON CONFLICT (name) DO UPDATE SET value = ?2",
+                params![name, value],
             )?;
             Ok(())
         })

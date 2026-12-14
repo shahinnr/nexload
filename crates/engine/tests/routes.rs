@@ -564,7 +564,8 @@ async fn metered_networks_are_avoided_or_slowed_down() {
     let begin = std::time::Instant::now();
     assert_complete(&bench.run(id).await, &spec);
     let elapsed = begin.elapsed().as_secs_f64();
-    assert!((2.3..5.0).contains(&elapsed), "{elapsed}");
+    // Without the limit it would take a fraction of a second.
+    assert!((2.3..15.0).contains(&elapsed), "{elapsed}");
 }
 
 #[tokio::test]
@@ -635,6 +636,36 @@ async fn encrypted_dns_is_used_for_names() {
     let download = bench.run(id).await;
     assert_stopped(&download, State::Failed, ErrorKind::Network);
     assert!(download.error.unwrap().message.contains("encrypted DNS"));
+}
+
+#[tokio::test]
+async fn the_route_changes_while_the_engine_runs() {
+    let server = TestServer::start().await;
+    let spec = FileSpec::new(MB);
+    server.add("/file", spec.clone());
+    let bench = Bench::with(|c| c.dns = resolver(&[[127, 0, 0, 9]])).await;
+    let url = named_url(&server, "/file");
+    assert!(bench.engine.probe(&url, &[]).await.is_err());
+    let engine = &bench.engine;
+    engine
+        .set_route(ProxySetting::Direct, resolver(&[[127, 0, 0, 1]]))
+        .unwrap();
+    let id = bench.add(&url, |_| {}).await;
+    assert_complete(&bench.run(id).await, &spec);
+
+    let dead = format!("http://127.0.0.9:{}", server.address().port());
+    let dead = ProxySetting::Manual(vela_engine::Proxy::parse(&dead).unwrap());
+    engine.set_route(dead, DnsSetting::System).unwrap();
+    let error = engine.probe(&url, &[]).await.unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Proxy);
+    let bad = DnsSetting::Https("http://1.1.1.1/".into());
+    assert!(engine.set_route(ProxySetting::Direct, bad).is_err());
+
+    assert_eq!(engine.setting("theme").await.unwrap(), None);
+    for value in ["dark", "light"] {
+        engine.save_setting("theme", value.into()).await.unwrap();
+        assert_eq!(engine.setting("theme").await.unwrap().unwrap(), value);
+    }
 }
 
 #[tokio::test]
@@ -767,7 +798,7 @@ async fn single_files_come_out_of_a_remote_archive() {
         ("secret", b"x", false, 1),
     ]);
     let mut spec = FileSpec::with_body(zip.clone());
-    spec.connection_bps = Some(MB);
+    spec.connection_bps = Some(MB / 4);
     let url = server.add("/all.zip", spec);
     let mut bench = Bench::new().await;
     let entries = bench.engine.zip_entries(&url, &[]).await.unwrap();

@@ -1,6 +1,7 @@
 //! Limits shared between connections: how many there are and how fast they go.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -12,18 +13,28 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Counts connections over all downloads, in total and per host.
 #[derive(Debug)]
 pub(crate) struct ConnectionBudget {
-    max_total: u32,
-    max_per_host: u32,
+    max_total: AtomicU32,
+    max_per_host: AtomicU32,
     used: Mutex<HashMap<String, u32>>,
 }
 
 impl ConnectionBudget {
     pub fn new(max_total: u32, max_per_host: u32) -> Arc<Self> {
         Arc::new(Self {
-            max_total,
-            max_per_host,
+            max_total: max_total.into(),
+            max_per_host: max_per_host.into(),
             used: Mutex::default(),
         })
+    }
+
+    /// Connections above a lower limit are not closed, but not replaced either.
+    pub fn set_limits(&self, max_total: u32, max_per_host: u32) {
+        self.max_total.store(max_total, Ordering::Relaxed);
+        self.max_per_host.store(max_per_host, Ordering::Relaxed);
+    }
+
+    pub fn max_per_host(&self) -> u32 {
+        self.max_per_host.load(Ordering::Relaxed)
     }
 
     /// Reserves one connection to `host`.
@@ -34,7 +45,8 @@ impl ConnectionBudget {
         let mut used = lock(&self.used);
         let total: u32 = used.values().sum();
         let here = used.get(host).copied().unwrap_or(0);
-        if !essential && (total >= self.max_total || here >= self.max_per_host) {
+        let max_total = self.max_total.load(Ordering::Relaxed);
+        if !essential && (total >= max_total || here >= self.max_per_host()) {
             return None;
         }
         *used.entry(host.to_owned()).or_default() += 1;
@@ -162,6 +174,8 @@ mod tests {
         );
         drop(a1);
         assert!(budget.acquire("a", false).is_some());
+        budget.set_limits(10, 10);
+        assert!(budget.acquire("b", false).is_some(), "limits change live");
     }
 
     /// Simulated time: takes chunks as fast as allowed and returns the bytes passed.

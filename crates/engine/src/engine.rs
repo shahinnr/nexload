@@ -22,7 +22,7 @@ use crate::store::{NewDownload, Store};
 use crate::zip::{self, Located, Part, ZipEntry};
 use crate::{
     APP_NAME, Checksum, Download, DownloadId, Error, ErrorKind, Event, InterfaceStatus,
-    NetworkSettings, Result, RetryPolicy, State, filename,
+    NetworkSettings, Result, RetryPolicy, SegmentProgress, State, filename,
 };
 
 /// How often the list of network interfaces is updated, in seconds.
@@ -193,21 +193,7 @@ impl Engine {
         check_connections(Some(config.max_per_host))?;
         let store = Store::open(&config.database).await?;
         let network = Arc::new(Network::new(config.platform.clone(), &store).await?);
-        let client = |resolver: Arc<dyn Resolve>| {
-            let resolver = Arc::new(CachedResolver::new(resolver));
-            HttpClient::new(&config, resolver, network.clone())
-        };
-        let resolver: Arc<dyn Resolve> = match &config.dns {
-            DnsSetting::System => Arc::new(SystemResolver),
-            DnsSetting::Custom(resolver) => resolver.clone(),
-            // The service itself has to be found first. With an IP address in its URL, as
-            // in our list, that involves no other DNS.
-            DnsSetting::Https(service) => Arc::new(HttpsResolver::new(
-                client(Arc::new(SystemResolver))?,
-                service,
-            )?),
-        };
-        let http = client(resolver)?;
+        let http = HttpClient::new(&config, resolver(&config, &network)?, network.clone())?;
         let inner = Arc::new(Inner {
             budget: ConnectionBudget::new(config.max_total.max(1), config.max_per_host),
             speed_limit: SpeedLimiter::new(config.speed_limit),
@@ -638,6 +624,41 @@ impl Engine {
         Ok(())
     }
 
+    /// Changes the proxy and the DNS service. Open connections stay as they are; new ones,
+    /// also those of active downloads, follow the new settings.
+    pub fn set_route(&self, proxy: ProxySetting, dns: DnsSetting) -> Result<()> {
+        let config = EngineConfig {
+            proxy,
+            dns,
+            ..(*self.inner.config).clone()
+        };
+        let resolver = resolver(&config, &self.inner.network)?;
+        self.inner.http.set_route(config.proxy, resolver);
+        Ok(())
+    }
+
+    /// Changes the limits for connections over all downloads.
+    pub fn set_connection_limits(&self, max_total: u32, max_per_host: u32) -> Result<()> {
+        check_connections(Some(max_per_host))?;
+        self.inner.budget.set_limits(max_total.max(1), max_per_host);
+        Ok(())
+    }
+
+    /// Reads a value that a front end saved. The engine does not interpret these.
+    pub async fn setting(&self, name: &str) -> Result<Option<String>> {
+        self.inner.store.setting(name).await
+    }
+
+    /// Saves a value for a front end in the same database as the downloads.
+    pub async fn save_setting(&self, name: &str, value: String) -> Result<()> {
+        self.inner.store.save_setting(name, value).await
+    }
+
+    /// The parts of a file as last saved, for showing a download that is not active.
+    pub async fn segments(&self, id: DownloadId) -> Result<Vec<SegmentProgress>> {
+        self.inner.store.segments(id).await
+    }
+
     /// Changes which network interfaces may be used and how much, also for downloads that
     /// are active.
     pub fn set_network(&self, settings: NetworkSettings) {
@@ -700,6 +721,21 @@ impl Engine {
             tracing::error!(%error, "cannot save the traffic counts");
         }
     }
+}
+
+fn resolver(config: &EngineConfig, network: &Arc<Network>) -> Result<Arc<CachedResolver>> {
+    let resolver: Arc<dyn Resolve> = match &config.dns {
+        DnsSetting::System => Arc::new(SystemResolver),
+        DnsSetting::Custom(resolver) => resolver.clone(),
+        // The service itself has to be found first. With an IP address in its URL, as in
+        // our list, that involves no other DNS.
+        DnsSetting::Https(service) => {
+            let system = Arc::new(CachedResolver::new(Arc::new(SystemResolver)));
+            let client = HttpClient::new(config, system, network.clone())?;
+            Arc::new(HttpsResolver::new(client, service)?)
+        }
+    };
+    Ok(Arc::new(CachedResolver::new(resolver)))
 }
 
 /// Regular background work. Ends together with the engine.
