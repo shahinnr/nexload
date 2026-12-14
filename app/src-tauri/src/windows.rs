@@ -1,0 +1,227 @@
+//! The main window and the small one for adding a link.
+//!
+//! Windows are created when needed and destroyed when closed. A hidden web view would
+//! keep several processes and most of the program's memory alive in the tray.
+
+use std::sync::{Mutex, PoisonError};
+
+use serde::{Deserialize, Serialize};
+use tauri::webview::PageLoadEvent;
+use tauri::window::{Effect, EffectsBuilder};
+use tauri::{
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowEvent,
+};
+use vela_engine::APP_NAME;
+
+use crate::backend::Backend;
+use crate::native::{self, ButtonPlace, MaximizeButton};
+
+pub const MAIN: &str = "main";
+pub const QUICK: &str = "quick";
+
+/// Name under which size and position are saved.
+const PLACE: &str = "main_window";
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Place {
+    x: i32,
+    y: i32,
+    width: u32,
+    height: u32,
+    maximized: bool,
+}
+
+/// The helper window over the maximize button, while the main window exists.
+#[derive(Debug, Default)]
+pub struct TitleBar(Mutex<Option<(MaximizeButton, ButtonPlace)>>);
+
+/// Brings the main window to the front, creating it if necessary.
+pub fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN) {
+        focus(&window);
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let backend = app.state::<Backend>();
+        let place = match backend.engine.setting(PLACE).await {
+            Ok(saved) => saved.and_then(|json| serde_json::from_str::<Place>(&json).ok()),
+            Err(error) => {
+                tracing::warn!(%error, "cannot read the window position");
+                None
+            }
+        };
+        if let Err(error) = create_main(&app, place) {
+            tracing::error!(%error, "cannot open the main window");
+            native::error_box(APP_NAME, &error.to_string());
+        }
+    });
+}
+
+fn create_main(app: &AppHandle, place: Option<Place>) -> tauri::Result<()> {
+    let window = builder(app, MAIN)
+        .inner_size(1080.0, 700.0)
+        .min_inner_size(640.0, 420.0)
+        .prevent_overflow()
+        .center()
+        .build()?;
+    if let Some(place) = place.filter(|p| is_on_screen(&window, p)) {
+        window.set_size(PhysicalSize::new(place.width, place.height))?;
+        window.set_position(PhysicalPosition::new(place.x, place.y))?;
+        if place.maximized {
+            window.maximize()?;
+        }
+    }
+    let app = app.clone();
+    let handle = window.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::CloseRequested { .. } => {
+            remember_place(&app, &handle);
+            app.state::<Backend>().hub.watch(None);
+        }
+        WindowEvent::Destroyed => {
+            *lock(&app.state::<TitleBar>()) = None;
+        }
+        WindowEvent::Resized(_) => {
+            if let Some((button, place)) = *lock(&app.state::<TitleBar>()) {
+                button.place(place);
+            }
+        }
+        _ => {}
+    });
+    Ok(())
+}
+
+pub fn show_quick_add(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(QUICK) {
+        // It reads the clipboard when it opens, so start over.
+        focus(&window);
+        if let Err(error) = window.emit_to(QUICK, "reopened", ()) {
+            tracing::warn!(%error, "cannot refresh the small window");
+        }
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = builder(&app, QUICK)
+            .inner_size(560.0, 232.0)
+            .resizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .center()
+            .build();
+        if let Err(error) = result {
+            tracing::error!(%error, "cannot open the small window");
+        }
+    });
+}
+
+fn builder<'a>(app: &'a AppHandle, label: &str) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    let backend = app.state::<Backend>();
+    let mica = native::has_mica();
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
+        .title(APP_NAME)
+        .decorations(false)
+        .shadow(true)
+        .transparent(mica)
+        // The window's own surface is white and would hide the backdrop.
+        .no_redirection_bitmap(mica)
+        .theme(backend.settings().theme.for_window())
+        .data_directory(backend.data_dir.join("webview"))
+        // Shown when the page is there, so that no white rectangle flashes up.
+        .visible(false)
+        .on_page_load(|window, payload| {
+            if payload.event() == PageLoadEvent::Finished {
+                focus(&window);
+            }
+        });
+    if mica {
+        builder = builder.effects(EffectsBuilder::new().effect(Effect::Mica).build());
+    }
+    builder
+}
+
+fn focus(window: &WebviewWindow) {
+    let shown = window
+        .show()
+        .and_then(|()| window.unminimize())
+        .and_then(|()| window.set_focus());
+    if let Err(error) = shown {
+        tracing::warn!(%error, "cannot bring the window to the front");
+    }
+}
+
+/// Screens can be unplugged, and a window must never open where nobody can reach it.
+fn is_on_screen(window: &WebviewWindow, place: &Place) -> bool {
+    let screens = window.available_monitors().unwrap_or_default();
+    screens.iter().any(|screen| {
+        let (at, size) = (screen.position(), screen.size());
+        let (right, bottom) = (at.x + size.width as i32, at.y + size.height as i32);
+        // Enough of the title bar to grab it.
+        place.x + place.width as i32 > at.x + 100
+            && place.x < right - 100
+            && place.y >= at.y
+            && place.y < bottom - 40
+    })
+}
+
+fn remember_place(app: &AppHandle, window: &WebviewWindow) {
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let maximized = window.is_maximized().unwrap_or(false);
+    let (Ok(at), Ok(size)) = (window.outer_position(), window.inner_size()) else {
+        return;
+    };
+    let place = Place {
+        x: at.x,
+        y: at.y,
+        width: size.width,
+        height: size.height,
+        maximized,
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let engine = &app.state::<Backend>().engine;
+        let json = serde_json::to_string(&place).unwrap_or_default();
+        if let Err(error) = engine.save_setting(PLACE, json).await {
+            tracing::warn!(%error, "cannot save the window position");
+        }
+    });
+}
+
+fn lock(bar: &TitleBar) -> std::sync::MutexGuard<'_, Option<(MaximizeButton, ButtonPlace)>> {
+    bar.0.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Puts the helper window over the maximize button that the page has drawn.
+pub fn place_maximize_button(window: &WebviewWindow, place: ButtonPlace) -> tauri::Result<()> {
+    let target = window.clone();
+    window.run_on_main_thread(move || {
+        let bar = target.state::<TitleBar>();
+        let mut bar = lock(&bar);
+        let button = match *bar {
+            Some((button, _)) => button,
+            None => {
+                let Ok(parent) = target.hwnd() else { return };
+                let page = target.clone();
+                let report = move |pointer: native::Pointer| {
+                    if let Err(error) = page.emit_to(MAIN, "maximize-button", pointer) {
+                        tracing::warn!(%error, "cannot update the maximize button");
+                    }
+                };
+                match MaximizeButton::create(parent.0 as isize, report) {
+                    Ok(button) => button,
+                    Err(error) => {
+                        // The button in the page still works, just without snap layouts.
+                        tracing::warn!(%error, "no snap layouts");
+                        return;
+                    }
+                }
+            }
+        };
+        button.place(place);
+        *bar = Some((button, place));
+    })
+}

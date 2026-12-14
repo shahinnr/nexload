@@ -187,6 +187,12 @@ impl Download {
         Some(self.directory.join(self.file_name.as_ref()?))
     }
 
+    /// Size of the finished file, which for a file from an archive is more than what gets
+    /// downloaded.
+    pub fn file_size(&self) -> Option<u64> {
+        self.part.as_ref().map(|part| part.size).or(self.total)
+    }
+
     /// Whether the server's file is still the one this download began with.
     pub(crate) fn is_unchanged(&self, remote: &RemoteFile) -> bool {
         let host = remote.url.host_str();

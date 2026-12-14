@@ -11,7 +11,7 @@ until the milestone status table says so.
 | 0 | Toolchain check | Done |
 | 1 | Engine core | Done (2026-12-14) |
 | 2 | Engine intelligence | Done (2026-12-14), except the test with two real adapters |
-| 3 | Desktop app | Not started |
+| 3 | Desktop app | Done (2026-12-14), except what `TESTING.md` lists under "The desktop app" |
 | 4 | Management | Not started |
 | 5 | Browser integration | Not started |
 | 6 | Media | Not started |
@@ -108,7 +108,9 @@ These are points where the spec is inaccurate, conflicts with itself, or hides a
    **Settled in M1:** measurements in `ARCHITECTURE.md` clearly favour sparse files.
 2. **60 MB idle RAM (10), affects M3.** WebView2 runs several processes of its own and
    will probably exceed this alone. Proposal: apply the budget to our own process, and
-   destroy the webview while the app sits in the tray. To be measured in M3.
+   destroy the webview while the app sits in the tray. **Measured in M3:** 14 MB private
+   memory (44 MB working set) in the tray, without any WebView2 process. With the window open,
+   our process has 12 to 35 MB; WebView2 adds about 190 to 330 MB in 6 processes.
 3. **Cookies and resume (3.7 and 9), affects M1 and M5.** Resuming a logged-in download
    after a restart requires keeping its cookies. Proposal: store them encrypted with
    Windows DPAPI and delete them when the download completes or is removed. Until that
@@ -154,6 +156,21 @@ Not in M1: adaptive connection count (a fixed number is used), end-game, mirrors
 limits and multiple interfaces. All of these are M2. Optional checksum verification (3.7)
 has no milestone in the spec; it was done in M2 as well.
 
+## Milestone 3 in steps
+
+1. Engine: change proxy, DNS and connection limits while running; store settings.
+2. Tauri backend: windows, commands with minimal permissions, batched events.
+3. Tray, global shortcut, notifications, snap layouts, encrypted proxy login.
+4. Design tokens, light and dark themes, English and Persian from shared text files.
+5. Main window with a virtual list, filters, search, keyboard and context menu.
+6. Add dialog with archive contents; detail panel with speed graph and segment map.
+7. Settings and command palette.
+8. Quick add window.
+9. Tests of the interface, checks in the real program, installer.
+
+Settings only show what works. Sections for queues, schedules, categories, the browser and the
+phone come with those features.
+
 ## Later milestones
 
 Scope follows section 12 of the spec. Each gets a step list like the one above when it
@@ -163,7 +180,6 @@ starts, informed by what the previous milestone taught us.
 |-----------|-----------|------------------|
 | M2 | Adaptive control reacting to noise | Deterministic simulations, then benchmarks on the test server |
 | M2 | Source binding not routing through the chosen adapter | Early experiment on Windows with two real links |
-| M3 | Custom title bar breaking snap layouts; RTL regressions | Prototype the window first; check every screen in both directions |
 | M5 | Interception differs between Chrome and Firefox | Thin per-browser adapters, tested in real browsers |
 | M6 | yt-dlp changes often | Treat it as an updatable external tool with tolerant parsing |
 | M7 | Phone trust model | Settle deviation 5 first; needs JDK 17+, Android SDK and NDK |

@@ -1,7 +1,7 @@
 # Vela
 
-A download manager for Windows. Work in progress: the download engine and a command line
-tool exist, the desktop app does not yet. See [`SPEC.md`](SPEC.md) for the goal,
+A download manager for Windows. Work in progress: the download engine, the desktop app and a
+command line tool exist; queues, browser integration and more are still to come. See [`SPEC.md`](SPEC.md) for the goal,
 [`docs/PLAN.md`](docs/PLAN.md) for progress and
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it works.
 
@@ -10,8 +10,37 @@ tool exist, the desktop app does not yet. See [`SPEC.md`](SPEC.md) for the goal,
 - Windows 10 version 2004 or later, 64-bit
 - Rust (stable) with the MSVC toolchain
 - Microsoft C++ Build Tools with the Windows SDK
+- Node.js 24 and pnpm, for the desktop app
 
-## Try it
+## The desktop app
+
+```powershell
+cd app
+pnpm install
+pnpm tauri dev
+```
+
+`pnpm tauri build` makes `target\release\vela.exe` and an installer in
+`target\release\bundle\nsis`. The installer is not signed yet, so Windows warns about it.
+
+| Keys | Action |
+|------|--------|
+| Ctrl+Shift+D, in any program | Add the link in the clipboard (can be changed) |
+| Ctrl+N or Ctrl+V | Add a link |
+| Ctrl+K | Commands and downloads |
+| Ctrl+F | Search |
+| Ctrl+, | Settings |
+| Space, Enter, Delete | Pause or resume, open or show details, remove |
+
+Closing the window leaves the program running next to the clock. Its data is in
+`%LOCALAPPDATA%\Vela`; the environment variable `VELA_DATA_DIR` selects another folder, for
+trying things out without touching your own list.
+
+To work on the design without the Rust part, run `pnpm dev` and open
+<http://localhost:1420>. It shows made-up downloads; add `?fa`, `?dark`, `?many`, `?empty` or
+`?quick` to the address.
+
+## The command line tool
 
 ```powershell
 cargo build --release
@@ -55,6 +84,13 @@ and compare one connection with eight in another:
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
+```
+
+In `app`:
+
+```powershell
+pnpm check
+pnpm test
 ```
 
 `vela-cli bench` compares connection strategies on simulated servers; results are in

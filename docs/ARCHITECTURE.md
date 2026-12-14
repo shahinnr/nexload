@@ -148,6 +148,70 @@ Failures while Windows reports no internet do not count. The download waits and 
 again every 3 seconds. "Local network only" also counts as offline here, because virtual
 adapters (WSL, Hyper-V) keep reporting a local network after the real one is gone.
 
+## The desktop app
+
+`app/src-tauri` is a thin layer over the engine; `app/src` is the interface.
+
+```
+engine events --> hub (every 100 ms) --> one "update" event --> store --> views
+                   |
+                   +--> tray text, taskbar progress, notifications
+views --> api.ts --> commands.rs --> Backend --> engine
+```
+
+- **`hub`** collects the engine's events and sends at most ten updates per second, however many
+  downloads run. It also keeps what the interface cannot ask for later: ten minutes of speeds
+  and the last 200 log entries of each download, in memory only. It sleeps while nothing is
+  being downloaded. If it ever misses events, it tells the page to load everything again.
+- **`store.svelte.ts`** holds the state of the page. The fast-changing numbers of a row are
+  separate from the rest, so progress redraws one row and does not filter or sort the list.
+- **The list** draws only the visible rows. With 5,000 entries, scrolling took at most 10.5 ms
+  per frame and a search 12 ms on the development machine.
+- **Texts** are in `app/locales`, used by both Rust and the page. A test checks that both
+  languages have the same keys and placeholders.
+
+### What the page may do
+
+The page is treated as untrusted. It has only the commands listed for its window in
+`app/src-tauri/capabilities`; the small window for adding links gets fewer than the main one.
+None of them takes a file path to open: files and folders are opened by the ID of a download.
+The clipboard is read in Rust, and only a web address is passed on. A strict content security
+policy allows no remote content.
+
+### Windows are destroyed, not hidden
+
+WebView2 needs far more memory than the rest of the program. Closing the main window removes
+it completely, and the tray brings up a new one in about a second. The page therefore has no
+state worth keeping: it asks for a snapshot when it starts.
+
+### Snap layouts with a custom title bar
+
+Windows 11 offers its layouts only over a window that answers `HTMAXBUTTON`, and WebView2 does
+not. `native::MaximizeButton` is an invisible window above the page's maximize button that
+does. It reports hovering and pressing to the page, which draws the button. Windows creates
+such a window only for programs whose manifest names Windows 10, hence `app.manifest`.
+
+### Mica
+
+On Windows 11, title bar and sidebar are transparent and show Mica. The window
+must have no surface of its own (`no_redirection_bitmap`): otherwise that surface is white and
+hides the backdrop, which makes the dark theme unreadable. Older versions get a solid colour.
+
+### Right-to-left
+
+All spacing uses logical properties, so Persian mirrors the layout without extra rules. These
+stay as they are in every language: the window buttons, which Windows also keeps on the right;
+the time axis of the speed graph; addresses and paths. File names read in their own direction
+but line up with the text around them. Keyboard shortcuts use the position of a key, because
+with a Persian layout Ctrl+K is not the letter K.
+
+### Settings and notifications
+
+Settings are one JSON value in the engine's database. The proxy address can contain a password,
+so it is encrypted with DPAPI for the current user. Notifications need an ID registered under
+`HKCU\Software\Classes\AppUserModelId`; the program does this at start. They appear only while
+the window is not in front.
+
 ## Decisions
 
 ### Sparse files instead of plain preallocation

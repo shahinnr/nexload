@@ -49,3 +49,15 @@ of the connection). `interfaces` must then show `metered` for it.
 ## Ctrl+C
 
 Start a download, press Ctrl+C, and continue it with `resume`. It must not start over.
+
+## The desktop app
+
+Automatic tests cover the logic and the interface on top of a made-up backend. These need a
+person:
+
+- Hold the mouse over the maximize button on Windows 11. The snap layouts must appear, and
+  choosing one must move the window.
+- Let a download finish while the window is closed. Both buttons of the notification must work.
+- Run it on Windows 10: sidebar and title bar must be a solid colour.
+- Move the window between screens with different scaling.
+- Use it with a screen reader (Windows+Ctrl+Enter starts Narrator).
