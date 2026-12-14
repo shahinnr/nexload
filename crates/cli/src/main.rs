@@ -1,5 +1,7 @@
 //! Command line front end for the engine, for debugging and benchmarks.
 
+mod bench;
+
 use std::io::{IsTerminal, Write, stdout};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -39,11 +41,21 @@ enum Command {
         /// Use this file name instead of the server's suggestion.
         #[arg(short, long)]
         name: Option<String>,
+        /// Number of connections. Found automatically if not given.
         #[arg(short, long)]
         connections: Option<u32>,
+        /// Speed limit in bytes per second.
+        #[arg(short = 'l', long)]
+        speed_limit: Option<u64>,
         /// Extra request header, as "Name: value". Can be repeated.
         #[arg(short = 'H', long = "header")]
         headers: Vec<String>,
+    },
+    /// Compare connection strategies on simulated servers. Takes several minutes.
+    Bench {
+        /// Folder for temporary files.
+        #[arg(default_value = ".")]
+        directory: PathBuf,
     },
     /// Show what the server says about a file.
     Probe { url: String },
@@ -90,14 +102,20 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         "direct" => ProxySetting::Direct,
         address => ProxySetting::Manual(Proxy::parse(address)?),
     };
+    if let Command::Bench { directory } = &cli.command {
+        bench::run(directory).await?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let engine = Engine::open(config).await?;
 
     match cli.command {
+        Command::Bench { .. } => unreachable!("handled above"),
         Command::Get {
             url,
             output,
             name,
             connections,
+            speed_limit,
             headers,
         } => {
             let headers = headers
@@ -115,6 +133,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     directory: output,
                     file_name: name,
                     connections,
+                    speed_limit,
                     headers,
                 })
                 .await?;
@@ -136,7 +155,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Command::Resume { id, connections } => {
-            if let Some(connections) = connections {
+            if connections.is_some() {
                 engine.set_connections(id, connections).await?;
             }
             follow(&engine, id, Action::Start).await

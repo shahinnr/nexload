@@ -27,6 +27,9 @@ use crate::{FileSpec, fill};
 
 type Body = UnsyncBoxBody<Bytes, io::Error>;
 
+/// How far the shared link may catch up after being late.
+const LINK_SLACK: Duration = Duration::from_millis(50);
+
 /// Counters describing what clients did.
 #[derive(Debug, Default)]
 pub struct Stats {
@@ -267,7 +270,16 @@ async fn respond(request: Request<Incoming>, shared: Arc<Shared>) -> Response<Bo
         let stall = spec
             .stall_after
             .filter(|_| failed.is_none() && take(&mut spec.stalls_left));
-        (spec.clone(), failed, disconnect, stall)
+        let probe = request
+            .headers()
+            .get(header::RANGE)
+            .is_some_and(|r| r.as_bytes() == b"bytes=0-0");
+        let slow = spec
+            .slow_bps
+            .filter(|_| failed.is_none() && !probe && take(&mut spec.slow_left));
+        let mut spec = spec.clone();
+        spec.connection_bps = slow.or(spec.connection_bps);
+        (spec, failed, disconnect, stall)
     };
 
     tokio::time::sleep(spec.latency).await;
@@ -485,7 +497,10 @@ impl Sender {
         if let Some(bps) = shared.total_bps {
             let due = {
                 let mut free_at = lock(&shared.link_free_at);
-                let begin = (*free_at).max(Instant::now());
+                // Sleeps end up to 16 ms late on Windows. Without this allowance, the
+                // time lost that way would make the link much slower than asked for.
+                let earliest = Instant::now() - LINK_SLACK;
+                let begin = (*free_at).max(earliest);
                 *free_at = begin + Duration::from_secs_f64(chunk.len() as f64 / bps as f64);
                 *free_at
             };

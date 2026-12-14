@@ -15,6 +15,10 @@ pub struct FileSpec {
     pub content_type: Option<String>,
     /// Bytes per second for each connection.
     pub connection_bps: Option<u64>,
+    /// Use this speed instead of `connection_bps` for some responses.
+    pub slow_bps: Option<u64>,
+    /// How many responses `slow_bps` still applies to. Probes do not count.
+    pub slow_left: u32,
     /// Delay before response headers are sent.
     pub latency: Duration,
     /// Cut the connection after this many body bytes of a response.
@@ -52,6 +56,8 @@ impl FileSpec {
             content_disposition: None,
             content_type: None,
             connection_bps: None,
+            slow_bps: None,
+            slow_left: 0,
             latency: Duration::ZERO,
             disconnect_after: None,
             disconnects_left: u32::MAX,
@@ -81,6 +87,8 @@ impl FileSpec {
                 "ranges" => spec.ranges = number()? != 0,
                 "length" => spec.content_length = number()? != 0,
                 "conn_bps" => spec.connection_bps = Some(number()?.max(1)),
+                "slow_bps" => spec.slow_bps = Some(number()?.max(1)),
+                "slow_left" => spec.slow_left = number()? as u32,
                 "latency_ms" => spec.latency = Duration::from_millis(number()?),
                 "disconnect_after" => spec.disconnect_after = Some(number()?),
                 "max_parallel" => spec.max_parallel = Some(number()? as usize),

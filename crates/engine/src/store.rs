@@ -15,7 +15,8 @@ use crate::http::Validators;
 use crate::{Error, ErrorKind, Result, SegmentProgress};
 
 /// Each entry upgrades the schema by one version. Never edit an entry after release.
-const MIGRATIONS: &[&str] = &["
+const MIGRATIONS: &[&str] = &[
+    "
     CREATE TABLE downloads (
         id            INTEGER PRIMARY KEY AUTOINCREMENT,
         url           TEXT NOT NULL,
@@ -41,7 +42,22 @@ const MIGRATIONS: &[&str] = &["
         end         INTEGER NOT NULL,
         PRIMARY KEY (download_id, start)
     ) WITHOUT ROWID;
-"];
+",
+    // In `connections`, 0 means automatic. Until now nobody could choose that, so older
+    // downloads that merely used the default switch over as well.
+    "
+    ALTER TABLE downloads ADD COLUMN speed_limit INTEGER;
+    UPDATE downloads SET connections = 0 WHERE connections = 8;
+    CREATE TABLE hosts (
+        host        TEXT PRIMARY KEY,
+        connections INTEGER NOT NULL,
+        updated_at  INTEGER NOT NULL
+    ) WITHOUT ROWID;
+",
+];
+
+/// Servers change, so what was learned about them is used for 30 days.
+const HOST_MEMORY_SECONDS: i64 = 30 * 24 * 60 * 60;
 
 pub type DownloadId = i64;
 
@@ -95,7 +111,10 @@ pub struct Download {
     pub downloaded: u64,
     /// Whether the server supports resuming. Unknown until it has been contacted.
     pub resumable: Option<bool>,
-    pub connections: u32,
+    /// `None` finds the best number automatically.
+    pub connections: Option<u32>,
+    /// Bytes per second.
+    pub speed_limit: Option<u64>,
     /// Seconds since the Unix epoch.
     pub created_at: i64,
     pub completed_at: Option<i64>,
@@ -175,7 +194,8 @@ impl Store {
         headers: Vec<(String, String)>,
         directory: PathBuf,
         file_name: Option<String>,
-        connections: u32,
+        connections: Option<u32>,
+        speed_limit: Option<u64>,
     ) -> Result<DownloadId> {
         let directory = directory.into_os_string().into_string().map_err(|_| {
             Error::new(ErrorKind::InvalidInput, "the folder name is not valid text")
@@ -185,15 +205,17 @@ impl Store {
         self.run(move |db| {
             db.execute(
                 "INSERT INTO downloads
-                    (url, headers, directory, file_name, state, connections, created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (url, headers, directory, file_name, state, connections, speed_limit,
+                     created_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
                     url,
                     headers,
                     directory,
                     file_name,
                     State::Queued.as_str(),
-                    connections,
+                    connections.unwrap_or(0),
+                    speed_limit.map(|n| n as i64),
                     now()
                 ],
             )?;
@@ -285,15 +307,57 @@ impl Store {
         .await
     }
 
-    pub async fn set_connections(&self, id: DownloadId, connections: u32) -> Result<()> {
+    pub async fn set_connections(&self, id: DownloadId, connections: Option<u32>) -> Result<()> {
         self.run(move |db| {
             let changed = db.execute(
                 "UPDATE downloads SET connections = ? WHERE id = ?",
-                params![connections, id],
+                params![connections.unwrap_or(0), id],
             )?;
             if changed == 0 {
                 return Err(not_found(id));
             }
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn set_speed_limit(&self, id: DownloadId, limit: Option<u64>) -> Result<()> {
+        self.run(move |db| {
+            let changed = db.execute(
+                "UPDATE downloads SET speed_limit = ? WHERE id = ?",
+                params![limit.map(|n| n as i64), id],
+            )?;
+            if changed == 0 {
+                return Err(not_found(id));
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// The best number of connections found earlier, unless that is too long ago.
+    pub async fn known_host(&self, host: &str) -> Result<Option<u32>> {
+        let host = host.to_owned();
+        self.run(move |db| {
+            Ok(db
+                .query_row(
+                    "SELECT connections FROM hosts WHERE host = ? AND updated_at > ?",
+                    params![host, now() - HOST_MEMORY_SECONDS],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+        .await
+    }
+
+    pub async fn remember_host(&self, host: &str, connections: u32) -> Result<()> {
+        let host = host.to_owned();
+        self.run(move |db| {
+            db.execute(
+                "INSERT INTO hosts (host, connections, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (host) DO UPDATE SET connections = ?2, updated_at = ?3",
+                params![host, connections, now()],
+            )?;
             Ok(())
         })
         .await
@@ -420,7 +484,7 @@ fn select(rest: &str) -> String {
     format!(
         "SELECT d.id, d.url, d.headers, d.directory, d.file_name, d.temp_name, d.state,
             d.error_kind, d.error_message, d.total, d.resumable, d.etag, d.last_modified,
-            d.connections, d.created_at, d.completed_at,
+            d.connections, d.speed_limit, d.created_at, d.completed_at,
             (SELECT COALESCE(SUM(written - start), 0) FROM segments WHERE download_id = d.id)
          FROM downloads d {rest}"
     )
@@ -455,10 +519,11 @@ fn read_download(row: &Row<'_>) -> rusqlite::Result<Download> {
             etag: row.get(11)?,
             last_modified: row.get(12)?,
         },
-        connections: row.get(13)?,
-        created_at: row.get(14)?,
-        completed_at: row.get(15)?,
-        downloaded: row.get::<_, i64>(16)? as u64,
+        connections: Some(row.get(13)?).filter(|&n| n > 0),
+        speed_limit: row.get::<_, Option<i64>>(14)?.map(|n| n as u64),
+        created_at: row.get(15)?,
+        completed_at: row.get(16)?,
+        downloaded: row.get::<_, i64>(17)? as u64,
     })
 }
 
@@ -469,7 +534,14 @@ mod tests {
     async fn add(store: &Store) -> DownloadId {
         let headers = vec![("Referer".to_owned(), "http://r/".to_owned())];
         store
-            .add("http://h/a".into(), headers, "C:\\dl".into(), None, 8)
+            .add(
+                "http://h/a".into(),
+                headers,
+                "C:\\dl".into(),
+                None,
+                None,
+                None,
+            )
             .await
             .unwrap()
     }
@@ -546,6 +618,17 @@ mod tests {
         assert_eq!(store.get(id).await.unwrap().error, Some(error));
         store.set_state(id, State::Active, None).await.unwrap();
         assert_eq!(store.get(id).await.unwrap().error, None);
+    }
+
+    #[tokio::test]
+    async fn best_connection_counts_are_remembered_per_host() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("t.db")).await.unwrap();
+        assert_eq!(store.known_host("a").await.unwrap(), None);
+        store.remember_host("a", 12).await.unwrap();
+        store.remember_host("a", 6).await.unwrap();
+        assert_eq!(store.known_host("a").await.unwrap(), Some(6));
+        assert_eq!(store.known_host("b").await.unwrap(), None);
     }
 
     #[tokio::test]

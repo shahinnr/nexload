@@ -34,6 +34,8 @@ impl Bench {
         let dir = tempfile::tempdir().unwrap();
         let mut config = EngineConfig::new(dir.path().join("test.db"));
         config.proxy = ProxySetting::Direct;
+        // Most tests want many connections at once; adaptive ones choose `None`.
+        config.connections = Some(8);
         config.min_segment = 64 * 1024;
         config.write_buffer = 64 * 1024;
         config.checkpoint_interval = Duration::from_millis(100);
@@ -101,6 +103,18 @@ impl Bench {
         })
         .await
         .expect("no progress");
+    }
+
+    /// What the next progress report says.
+    async fn downloaded_now(&self, id: DownloadId) -> u64 {
+        let mut events = self.engine.subscribe();
+        loop {
+            match events.recv().await.unwrap() {
+                Event::Progress(p) if p.id == id => return p.downloaded,
+                Event::StateChanged { state, .. } => panic!("unexpected {state:?}"),
+                _ => {}
+            }
+        }
     }
 
     fn files(&self) -> Vec<String> {
@@ -362,13 +376,13 @@ async fn connections_can_change_while_downloading() {
     bench.reached(id, MB / 4).await;
     assert_eq!(server.stats().peak_parallel(), 1);
     // The only segment has to be split for this to have any effect.
-    bench.engine.set_connections(id, 8).await.unwrap();
+    bench.engine.set_connections(id, Some(8)).await.unwrap();
     bench.reached(id, 3 * MB).await;
     assert_eq!(server.stats().peak_parallel(), 8);
-    bench.engine.set_connections(id, 2).await.unwrap();
+    bench.engine.set_connections(id, Some(2)).await.unwrap();
     assert_complete(&bench.settled(id).await, &spec);
-    assert!(bench.engine.set_connections(id, 0).await.is_err());
-    assert!(bench.engine.set_connections(id, 33).await.is_err());
+    assert!(bench.engine.set_connections(id, Some(0)).await.is_err());
+    assert!(bench.engine.set_connections(id, Some(33)).await.is_err());
 }
 
 #[tokio::test]
@@ -555,6 +569,126 @@ async fn secure_connections_are_verified() {
     let id = normal.add(&url).await;
     assert_failed(&normal.run(id).await, ErrorKind::Certificate);
     assert_eq!(server.stats().requests(), requests);
+}
+
+#[tokio::test]
+async fn adaptive_mode_grows_and_remembers() {
+    let server = TestServer::start().await;
+    let mut spec = FileSpec::new(40 * MB);
+    spec.connection_bps = Some(MB / 2);
+    let url = server.add("/grow.bin", spec.clone());
+    let bench = Bench::with(|c| c.connections = None).await;
+    let id = bench.add(&url).await;
+    bench.engine.start(id).await.unwrap();
+    bench.reached(id, MB / 2).await;
+    assert_eq!(server.stats().peak_parallel(), 4, "starts small");
+    assert_complete(&bench.settled(id).await, &spec);
+    assert_eq!(server.stats().peak_parallel(), 16);
+
+    // The second download from the same server starts where the first one ended.
+    server.update("/grow.bin", |s| s.size = 8 * MB);
+    let id = bench.add(&url).await;
+    let mut events = bench.engine.subscribe();
+    bench.engine.start(id).await.unwrap();
+    loop {
+        if let Ok(Event::Progress(p)) = events.recv().await
+            && p.downloaded > 0
+        {
+            assert!(p.connections > 4, "only {} connections", p.connections);
+            break;
+        }
+    }
+    bench.engine.cancel(id).await.unwrap();
+}
+
+#[tokio::test]
+async fn downloads_share_the_limit_per_host() {
+    let server = TestServer::start().await;
+    let bench = Bench::with(|c| c.max_per_host = 5).await;
+    let mut spec = FileSpec::new(4 * MB);
+    spec.connection_bps = Some(MB);
+    let mut ids = Vec::new();
+    for name in ["/a", "/b", "/c"] {
+        let url = server.add(name, spec.clone());
+        let id = bench.add(&url).await;
+        bench.engine.start(id).await.unwrap();
+        ids.push(id);
+    }
+    for id in ids {
+        assert_complete(&bench.settled(id).await, &spec);
+    }
+    // Each download may always have one connection, so a late one can exceed the limit.
+    let peak = server.stats().peak_parallel();
+    assert!((5..=7).contains(&peak), "{peak}");
+}
+
+#[tokio::test]
+async fn end_game_does_not_wait_for_a_stuck_connection() {
+    let server = TestServer::start().await;
+    let mut spec = FileSpec::new(8 * MB);
+    spec.connection_bps = Some(2 * MB);
+    spec.stall_after = Some(100_000);
+    // The probe is the first response, so one real connection hangs.
+    spec.stalls_left = 2;
+    let url = server.add("/stuck.bin", spec.clone());
+    // The time limit for silent connections must not be what saves us.
+    let bench = Bench::with(|c| c.read_timeout = Duration::from_secs(300)).await;
+    let id = bench.add(&url).await;
+    let begin = std::time::Instant::now();
+    assert_complete(&bench.run(id).await, &spec);
+    assert!(begin.elapsed() < Duration::from_secs(15));
+}
+
+#[tokio::test]
+async fn slow_connections_are_replaced() {
+    let server = TestServer::start().await;
+    let mut spec = FileSpec::new(80 * MB);
+    spec.connection_bps = Some(MB);
+    spec.slow_bps = Some(20_000);
+    spec.slow_left = 2;
+    let url = server.add("/crawl.bin", spec.clone());
+    let bench = Bench::new().await;
+    let id = bench.add(&url).await;
+    let begin = std::time::Instant::now();
+    let done = bench.run(id).await;
+    // Before checking the contents, which takes a while for this much data.
+    let elapsed = begin.elapsed().as_secs_f64();
+    assert_complete(&done, &spec);
+    // 8 good connections need 10 s; 6 good ones would need more than 13 s.
+    assert!(elapsed < 13.0, "{elapsed}");
+}
+
+#[tokio::test]
+async fn speed_limits_work_and_change_live() {
+    let server = TestServer::start().await;
+    let spec = FileSpec::new(6 * MB);
+    let url = server.add("/limit.bin", spec.clone());
+    let bench = Bench::new().await;
+    let id = bench.add_with(&url, |r| r.speed_limit = Some(MB)).await;
+    let begin = std::time::Instant::now();
+    bench.engine.start(id).await.unwrap();
+    bench.reached(id, 2 * MB).await;
+    let elapsed = begin.elapsed().as_secs_f64();
+    assert!((1.2..3.5).contains(&elapsed), "2 MB took {elapsed} s");
+
+    // The global limit applies as well, and lifting both finishes quickly.
+    bench.engine.set_global_speed_limit(Some(MB / 4));
+    bench.engine.set_speed_limit(id, None).await.unwrap();
+    sleep(Duration::from_millis(500)).await;
+    let before = server.stats().body_bytes();
+    let first = bench.downloaded_now(id).await;
+    sleep(Duration::from_secs(3)).await;
+    let gained = bench.downloaded_now(id).await - first;
+    // 3/4 MB; written data lags up to half a second behind at either end.
+    assert!((MB / 2..MB).contains(&gained), "{gained} in 3 s");
+    assert!(
+        server.stats().body_bytes() - before < 2 * MB,
+        "the server is slowed down"
+    );
+    bench.engine.set_global_speed_limit(None);
+    let begin = std::time::Instant::now();
+    assert_complete(&bench.settled(id).await, &spec);
+    assert!(begin.elapsed() < Duration::from_secs(3));
 }
 
 /// Simulates operating system conditions on top of the real platform.

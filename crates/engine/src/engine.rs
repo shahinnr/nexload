@@ -8,8 +8,10 @@ use rustls::pki_types::CertificateDer;
 use tokio::sync::{Mutex, MutexGuard, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
+use crate::coordinator::LiveSettings;
 use crate::http::{HttpClient, Validators, parse_headers, parse_url};
 use crate::job::{Job, Outcome};
+use crate::limits::{ConnectionBudget, SpeedLimiter};
 use crate::platform::Platform;
 use crate::proxy::ProxySetting;
 use crate::store::Store;
@@ -17,7 +19,7 @@ use crate::{
     APP_NAME, Download, DownloadId, Error, ErrorKind, Event, Result, RetryPolicy, State, filename,
 };
 
-/// Most connections a single download may use.
+/// Most connections that can be allowed per host.
 pub const MAX_CONNECTIONS: u32 = 32;
 
 #[derive(Debug, Clone)]
@@ -25,8 +27,17 @@ pub struct EngineConfig {
     /// SQLite file holding all downloads. Created if missing.
     pub database: PathBuf,
     pub platform: Arc<dyn Platform>,
-    /// Connections per download unless a download says otherwise.
-    pub connections: u32,
+    /// Connections per download unless a download says otherwise. `None` finds the best
+    /// number automatically.
+    pub connections: Option<u32>,
+    /// Where the automatic search starts on an unknown server.
+    pub start_connections: u32,
+    /// Most connections to one host, over all downloads.
+    pub max_per_host: u32,
+    /// Most connections over all downloads.
+    pub max_total: u32,
+    /// Initial speed limit for everything together, in bytes per second.
+    pub speed_limit: Option<u64>,
     /// Segments are not divided into pieces smaller than this many bytes.
     pub min_segment: u64,
     /// Bytes each connection collects before writing them to disk.
@@ -54,7 +65,11 @@ impl EngineConfig {
         Self {
             database: database.into(),
             platform,
-            connections: 8,
+            connections: None,
+            start_connections: 4,
+            max_per_host: 16,
+            max_total: 64,
+            speed_limit: None,
             min_segment: 1 << 20,
             write_buffer: 1 << 20,
             checkpoint_interval: Duration::from_secs(2),
@@ -74,7 +89,10 @@ pub struct AddDownload {
     pub directory: PathBuf,
     /// Overrides the name suggested by the server.
     pub file_name: Option<String>,
+    /// `None` uses the engine's default.
     pub connections: Option<u32>,
+    /// Bytes per second for this download alone.
+    pub speed_limit: Option<u64>,
     /// Extra request headers such as `Referer` or `Cookie`.
     ///
     /// Cookies and authorization are kept in memory only, not in the database.
@@ -106,6 +124,8 @@ struct Inner {
     store: Store,
     http: Arc<HttpClient>,
     events: broadcast::Sender<Event>,
+    budget: Arc<ConnectionBudget>,
+    speed_limit: Arc<SpeedLimiter>,
     /// Active downloads. Holding this lock prevents any download from starting or ending.
     running: Mutex<HashMap<DownloadId, Running>>,
     secrets: Mutex<HashMap<DownloadId, Vec<(String, String)>>>,
@@ -117,15 +137,16 @@ struct Running {
     cancel: CancellationToken,
     /// Cancelled once the download has ended and its state is saved.
     ended: CancellationToken,
-    connections: watch::Sender<u32>,
+    settings: watch::Sender<LiveSettings>,
+    speed_limit: Arc<SpeedLimiter>,
 }
 
 fn is_secret(header: &str) -> bool {
     header.eq_ignore_ascii_case("cookie") || header.eq_ignore_ascii_case("authorization")
 }
 
-fn check_connections(connections: u32) -> Result<u32> {
-    if (1..=MAX_CONNECTIONS).contains(&connections) {
+fn check_connections(connections: Option<u32>) -> Result<Option<u32>> {
+    if connections.is_none_or(|n| (1..=MAX_CONNECTIONS).contains(&n)) {
         Ok(connections)
     } else {
         Err(Error::new(
@@ -138,6 +159,8 @@ fn check_connections(connections: u32) -> Result<u32> {
 impl Engine {
     pub async fn open(config: EngineConfig) -> Result<Self> {
         check_connections(config.connections)?;
+        check_connections(Some(config.start_connections))?;
+        check_connections(Some(config.max_per_host))?;
         let http = HttpClient::new(
             config.proxy.clone(),
             config.platform.clone(),
@@ -149,6 +172,8 @@ impl Engine {
         let store = Store::open(&config.database).await?;
         Ok(Self {
             inner: Arc::new(Inner {
+                budget: ConnectionBudget::new(config.max_total.max(1), config.max_per_host),
+                speed_limit: SpeedLimiter::new(config.speed_limit),
                 config: Arc::new(config),
                 store,
                 http: Arc::new(http),
@@ -188,8 +213,7 @@ impl Engine {
         let inner = &self.inner;
         let url = parse_url(&request.url)?;
         parse_headers(&request.headers)?;
-        let connections =
-            check_connections(request.connections.unwrap_or(inner.config.connections))?;
+        let connections = check_connections(request.connections.or(inner.config.connections))?;
         let directory = std::path::absolute(&request.directory)
             .map_err(|e| Error::new(ErrorKind::InvalidInput, format!("invalid folder: {e}")))?;
         let (secret, public): (Vec<_>, Vec<_>) = request
@@ -204,6 +228,7 @@ impl Engine {
                 directory,
                 request.file_name.as_deref().map(filename::sanitize),
                 connections,
+                request.speed_limit,
             )
             .await?;
         if !secret.is_empty() {
@@ -256,11 +281,15 @@ impl Engine {
         let headers = parse_headers(&headers)?;
         inner.change_state(id, State::Active, None).await?;
 
-        let (connections, limit) = watch::channel(record.connections);
+        let (settings, live) = watch::channel(LiveSettings {
+            connections: record.connections,
+        });
+        let speed_limit = SpeedLimiter::new(record.speed_limit);
         let handle = Running {
             cancel: CancellationToken::new(),
             ended: CancellationToken::new(),
-            connections,
+            settings,
+            speed_limit: speed_limit.clone(),
         };
         running.insert(id, handle.clone());
         let job = Job {
@@ -271,7 +300,9 @@ impl Engine {
             events: inner.events.clone(),
             headers,
             cancel: handle.cancel,
-            connections: limit,
+            settings: live,
+            budget: inner.budget.clone(),
+            limiters: vec![speed_limit, inner.speed_limit.clone()],
         };
         let inner = inner.clone();
         tokio::spawn(async move {
@@ -352,13 +383,29 @@ impl Engine {
         self.start_locked(&mut running, id).await
     }
 
-    /// Changes the number of connections, immediately if the download is active.
-    pub async fn set_connections(&self, id: DownloadId, connections: u32) -> Result<()> {
+    /// Limits the speed of one download in bytes per second, immediately if it is active.
+    pub async fn set_speed_limit(&self, id: DownloadId, limit: Option<u64>) -> Result<()> {
+        let running = self.inner.running.lock().await;
+        self.inner.store.set_speed_limit(id, limit).await?;
+        if let Some(handle) = running.get(&id) {
+            handle.speed_limit.set_rate(limit);
+        }
+        Ok(())
+    }
+
+    /// Limits the speed of all downloads together, in bytes per second.
+    pub fn set_global_speed_limit(&self, limit: Option<u64>) {
+        self.inner.speed_limit.set_rate(limit);
+    }
+
+    /// Changes the number of connections, immediately if the download is active. `None`
+    /// finds the best number automatically.
+    pub async fn set_connections(&self, id: DownloadId, connections: Option<u32>) -> Result<()> {
         let connections = check_connections(connections)?;
         let running = self.inner.running.lock().await;
         self.inner.store.set_connections(id, connections).await?;
         if let Some(handle) = running.get(&id) {
-            handle.connections.send_replace(connections);
+            handle.settings.send_modify(|s| s.connections = connections);
         }
         Ok(())
     }

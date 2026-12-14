@@ -2,12 +2,15 @@
 //!
 //! Start with [`Engine::open`]. See `docs/ARCHITECTURE.md` for how the parts fit together.
 
+mod adaptive;
+mod coordinator;
 mod engine;
 mod error;
 mod events;
 pub mod filename;
 mod http;
 mod job;
+mod limits;
 pub mod platform;
 mod proxy;
 mod retry;

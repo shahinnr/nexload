@@ -13,6 +13,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::http::{Connection, Fetch, HttpClient, Response, Validators, check_response, stalled};
+use crate::limits::SpeedLimiter;
 use crate::segment::{Lease, SegmentId};
 use crate::writer::Command;
 use crate::{Error, ErrorKind, Result};
@@ -20,6 +21,9 @@ use crate::{Error, ErrorKind, Result};
 /// Buffered data is written at least this often, so progress stays visible and little is
 /// lost in a crash even on slow connections.
 const MAX_BUFFER_AGE: Duration = Duration::from_millis(500);
+
+/// Received data counts against speed limits in pieces of at most this size.
+const LIMITED_PIECE: usize = 16 * 1024;
 
 /// What all connections of a download have in common.
 pub(crate) struct Transfer {
@@ -36,12 +40,15 @@ pub(crate) struct Transfer {
     pub write_buffer: usize,
     pub read_timeout: Duration,
     pub commands: mpsc::Sender<Command>,
+    /// Speed limits that apply to this download.
+    pub limiters: Vec<Arc<SpeedLimiter>>,
     /// Bytes received from the network, for measuring speed.
     pub received: AtomicU64,
 }
 
 pub(crate) struct WorkerDone {
     pub slot: usize,
+    pub lease: u64,
     pub segment: SegmentId,
     pub ended: Ended,
     /// At least one byte arrived.
@@ -82,6 +89,7 @@ impl Worker {
         };
         let done = WorkerDone {
             slot: self.slot,
+            lease: self.lease.id,
             segment: self.lease.segment,
             ended,
             progressed: position > self.lease.start,
@@ -152,21 +160,59 @@ impl Worker {
             let Some(data) = frame.data_ref() else {
                 continue;
             };
-            transfer
-                .received
-                .fetch_add(data.len() as u64, Ordering::Relaxed);
-            let useful = (data.len() as u64).min(end - *position) as usize;
-            if buffer.is_empty() {
-                buffer.reserve_exact(transfer.write_buffer);
-                flush_at = Instant::now() + MAX_BUFFER_AGE;
-            }
-            buffer.extend_from_slice(&data[..useful]);
-            *position += useful as u64;
-            self.lease.set_received(*position);
-            if buffer.len() >= transfer.write_buffer {
-                self.flush(buffer, *position).await?;
+            // One read can return several hundred KB. Passing that through a low speed
+            // limit at once would make the progress jump and the data wait unsaved.
+            for piece in data.chunks(LIMITED_PIECE) {
+                self.wait_for_limits(piece.len(), *position, buffer, &mut flush_at)
+                    .await?;
+                transfer
+                    .received
+                    .fetch_add(piece.len() as u64, Ordering::Relaxed);
+                let left = self.lease.end().saturating_sub(*position);
+                let useful = (piece.len() as u64).min(left) as usize;
+                if useful == 0 {
+                    break;
+                }
+                if buffer.is_empty() {
+                    buffer.reserve_exact(transfer.write_buffer);
+                    flush_at = Instant::now() + MAX_BUFFER_AGE;
+                }
+                buffer.extend_from_slice(&piece[..useful]);
+                *position += useful as u64;
+                self.lease.set_received(*position);
+                if buffer.len() >= transfer.write_buffer {
+                    self.flush(buffer, *position).await?;
+                }
             }
         }
+    }
+
+    /// Waits until the speed limits let `bytes` pass, or until told to stop, as data that
+    /// is already here should not be lost. Keeps writing old data meanwhile.
+    ///
+    /// Not reading makes the server slow down through TCP flow control.
+    async fn wait_for_limits(
+        &self,
+        bytes: usize,
+        position: u64,
+        buffer: &mut Vec<u8>,
+        flush_at: &mut Instant,
+    ) -> Result<()> {
+        for limiter in &self.transfer.limiters {
+            let mut pass = std::pin::pin!(limiter.take(bytes));
+            loop {
+                tokio::select! {
+                    biased;
+                    () = self.stop.cancelled() => return Ok(()),
+                    () = &mut pass => break,
+                    () = sleep_until(*flush_at), if !buffer.is_empty() => {
+                        self.flush(buffer, position).await?;
+                        *flush_at = Instant::now() + MAX_BUFFER_AGE;
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Hands the buffer, which ends at `position`, to the writer.

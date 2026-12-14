@@ -15,7 +15,7 @@ tracing = "0.1.44"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 vela-engine = { version = "0.1.0", path = "../engine" }
+vela-testserver = { version = "0.1.0", path = "../../testserver" }
 
 [dev-dependencies]
 tempfile = "3.27.0"
-vela-testserver = { path = "../../testserver" }

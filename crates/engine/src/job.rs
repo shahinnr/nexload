@@ -1,38 +1,33 @@
 //! Runs one download from start to finish.
 //!
-//! [`Job`] contacts the server and prepares the file. [`Coordinator`] then owns the
-//! segment map, hands segments to connections and records what was written.
+//! [`Job`] contacts the server, prepares the file and gives it its final name. The actual
+//! transfer in between is the work of the [`Coordinator`].
 
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant as StdInstant};
+use std::time::Duration;
 
 use hyper::header::HeaderMap;
-use tokio::sync::{broadcast, mpsc, watch};
-use tokio::task::JoinSet;
-use tokio::time::{Instant, MissedTickBehavior, sleep, sleep_until};
+use tokio::sync::{broadcast, watch};
+use tokio::time::sleep;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-use crate::events::SpeedMeter;
-use crate::http::{Connection, HttpClient, Probe, RemoteFile, Response, parse_url, redact};
+use crate::coordinator::{Coordinator, LiveSettings};
+use crate::http::{HttpClient, Probe, RemoteFile, parse_url, redact};
+use crate::limits::{ConnectionBudget, SpeedLimiter};
 use crate::retry::{Reaction, reaction};
 use crate::segment::SegmentMap;
 use crate::store::{Download, Store};
-use crate::worker::{Ended, Transfer, Worker, WorkerDone};
-use crate::writer::{self, Command, Message};
 use crate::{
-    DownloadId, EngineConfig, Error, ErrorKind, Event, Progress, Result, SegmentProgress, filename,
+    DownloadId, EngineConfig, Error, ErrorKind, Event, Result, SegmentProgress, filename,
     temp_suffix,
 };
 
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
-
 /// How often to look for the network while the computer is offline.
-const OFFLINE_INTERVAL: Duration = Duration::from_secs(3);
+pub(crate) const OFFLINE_INTERVAL: Duration = Duration::from_secs(3);
 
 pub(crate) enum Outcome {
     Completed,
@@ -47,7 +42,9 @@ pub(crate) struct Job {
     pub events: broadcast::Sender<Event>,
     pub headers: HeaderMap,
     pub cancel: CancellationToken,
-    pub connections: watch::Receiver<u32>,
+    pub settings: watch::Receiver<LiveSettings>,
+    pub budget: Arc<ConnectionBudget>,
+    pub limiters: Vec<Arc<SpeedLimiter>>,
 }
 
 impl Job {
@@ -79,10 +76,18 @@ impl Job {
             ranges = probe.file.ranges,
             "server contacted"
         );
-        let (file, map) = self.prepare(&mut record, saved, &probe.file).await?;
+        let host = probe.file.url.host_str().unwrap_or_default();
+        let start = match self.store.known_host(host).await? {
+            Some(best) => best,
+            None => self.config.start_connections,
+        };
+        let pieces = self.settings.borrow().connections.unwrap_or(start);
+        let (file, map) = self
+            .prepare(&mut record, saved, &probe.file, pieces)
+            .await?;
         let _ = self.events.send(Event::Prepared { id: self.id });
 
-        match Coordinator::start(&self, &record, url, probe, file, map)
+        match Coordinator::start(&self, &record, url, probe, file, map, start)
             .run()
             .await?
         {
@@ -139,14 +144,14 @@ impl Job {
     }
 
     /// Whether a failure is explained by this computer being offline.
-    fn is_offline(&self, error: &Error) -> bool {
+    pub fn is_offline(&self, error: &Error) -> bool {
         matches!(
             error.kind,
             ErrorKind::Network | ErrorKind::Timeout | ErrorKind::Proxy
         ) && !self.config.platform.is_online()
     }
 
-    fn announce_retry(&self, error: &Error, failures: u32) -> Duration {
+    pub fn announce_retry(&self, error: &Error, failures: u32) -> Duration {
         let delay = self.config.retry.delay(failures, error.retry_after);
         tracing::warn!(id = self.id, %error, failures, ?delay, "will retry");
         let _ = self.events.send(Event::Retrying {
@@ -163,6 +168,7 @@ impl Job {
         record: &mut Download,
         saved: Vec<SegmentProgress>,
         remote: &RemoteFile,
+        pieces: u32,
     ) -> Result<(File, SegmentMap)> {
         let disk = |action: &str, e: io::Error| Error::disk(action, &e);
         let temp = record.temp_path().filter(|p| p.is_file());
@@ -177,7 +183,7 @@ impl Job {
             }
             if let Some((temp, total)) = temp.as_ref().zip(remote.total)
                 && remote.ranges
-                && let Some(map) = SegmentMap::restore(total, &saved, self.config.min_segment)
+                && let Some(map) = SegmentMap::restore(total, &saved)
             {
                 let file = OpenOptions::new()
                     .write(true)
@@ -217,8 +223,7 @@ impl Job {
                     .platform
                     .allocate(&file, total)
                     .map_err(|e| disk("cannot reserve space for the file", e))?;
-                let connections = *self.connections.borrow();
-                SegmentMap::new(total, connections as usize, self.config.min_segment)
+                SegmentMap::new(total, pieces as usize, self.config.min_segment)
             }
             None => single_segment(remote.total),
         };
@@ -311,12 +316,12 @@ impl Job {
 }
 
 /// A map for servers that only deliver whole files: one segment that is never split.
-fn single_segment(total: Option<u64>) -> SegmentMap {
+pub(crate) fn single_segment(total: Option<u64>) -> SegmentMap {
     SegmentMap::new(total.unwrap_or(u64::MAX), 1, u64::MAX)
 }
 
 /// A refusal after the download had been working usually means a temporary link ended.
-fn explain_refusal(error: Error) -> Error {
+pub(crate) fn explain_refusal(error: Error) -> Error {
     match error.status {
         Some(status @ (401 | 403 | 410)) => Error {
             kind: ErrorKind::LinkExpired,
@@ -324,471 +329,5 @@ fn explain_refusal(error: Error) -> Error {
             ..error
         },
         _ => error,
-    }
-}
-
-/// A place for one connection.
-struct Slot {
-    state: SlotState,
-    /// Consecutive failures without a single byte in between.
-    failures: u32,
-    /// Bytes the whole download had received at the first of those failures.
-    received_then: u64,
-}
-
-enum SlotState {
-    Idle,
-    Busy(CancellationToken),
-    /// Waiting to try again.
-    Cooling(Instant),
-    /// Given up, because the server accepts fewer connections.
-    Retired,
-}
-
-impl Slot {
-    fn new() -> Self {
-        Self {
-            state: SlotState::Idle,
-            failures: 0,
-            received_then: 0,
-        }
-    }
-
-    fn is_busy(&self) -> bool {
-        matches!(self.state, SlotState::Busy(_))
-    }
-}
-
-struct Coordinator<'a> {
-    job: &'a Job,
-    transfer: Arc<Transfer>,
-    map: SegmentMap,
-    slots: Vec<Slot>,
-    messages: mpsc::UnboundedReceiver<Message>,
-    writer: tokio::task::JoinHandle<File>,
-    workers: JoinSet<()>,
-    idle_connections: Vec<Connection>,
-    whole: Option<Response>,
-    limit: watch::Receiver<u32>,
-    speed: SpeedMeter,
-    /// Set once a server without ranges has delivered the whole file.
-    whole_done: bool,
-    offline: bool,
-    stopping: bool,
-    failure: Option<Error>,
-    write_failed: bool,
-    /// Progress that becomes valid in the database once the running sync is done.
-    checkpoint: Option<Vec<SegmentProgress>>,
-    next_checkpoint: StdInstant,
-}
-
-impl<'a> Coordinator<'a> {
-    fn start(
-        job: &'a Job,
-        record: &Download,
-        source: Url,
-        probe: Probe,
-        file: File,
-        map: SegmentMap,
-    ) -> Self {
-        let (sender, messages) = mpsc::unbounded_channel();
-        // Only the writer holds the sender, so its death is noticed here.
-        let (commands, writer) = writer::spawn(job.config.platform.clone(), file, sender);
-        let transfer = Arc::new(Transfer {
-            http: job.http.clone(),
-            source,
-            url: probe.file.url,
-            headers: job.headers.clone(),
-            total: record.total,
-            validators: record.validators.clone(),
-            ranges: probe.file.ranges,
-            write_buffer: job.config.write_buffer,
-            read_timeout: job.config.read_timeout,
-            commands,
-            received: AtomicU64::new(0),
-        });
-        Self {
-            job,
-            transfer,
-            map,
-            slots: Vec::new(),
-            messages,
-            writer,
-            workers: JoinSet::new(),
-            idle_connections: probe.connection.into_iter().collect(),
-            whole: probe.whole,
-            limit: job.connections.clone(),
-            speed: SpeedMeter::default(),
-            whole_done: false,
-            offline: false,
-            stopping: false,
-            failure: None,
-            write_failed: false,
-            checkpoint: None,
-            next_checkpoint: StdInstant::now() + job.config.checkpoint_interval,
-        }
-    }
-
-    /// Downloads until done, cancelled or failed. All progress is saved in every case.
-    ///
-    /// Returns the size of the complete file, or `None` if cancelled.
-    async fn run(mut self) -> Result<Option<u64>> {
-        self.apply_limit();
-        let mut ticks = tokio::time::interval(PROGRESS_INTERVAL);
-        ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
-
-        loop {
-            if !self.stopping && !self.is_complete() {
-                self.assign_work();
-            }
-            let busy = self.slots.iter().any(Slot::is_busy);
-            if !busy && (self.stopping || self.is_complete()) {
-                break;
-            }
-            let wake_at = self.next_retry();
-            if !busy && wake_at.is_none() {
-                // Cannot happen by design; better an error than a download that hangs.
-                self.failure = Some(Error::new(
-                    ErrorKind::InvalidState,
-                    "no connection can continue the download",
-                ));
-                break;
-            }
-            let canceled = self.job.cancel.clone();
-            tokio::select! {
-                () = canceled.cancelled(), if !self.stopping => self.stop(),
-                Ok(()) = self.limit.changed(), if !self.stopping => self.apply_limit(),
-                message = self.messages.recv() => match message {
-                    Some(message) => self.handle(message).await,
-                    None => {
-                        self.write_failed = true;
-                        self.fail(Error::new(ErrorKind::Disk, "the file writer stopped"));
-                        break;
-                    }
-                },
-                Some(Err(error)) = self.workers.join_next() => {
-                    // A crashed connection never reports back, so do not wait for it.
-                    self.fail(Error::new(
-                        ErrorKind::InvalidState,
-                        format!("a connection task crashed: {error}"),
-                    ));
-                    break;
-                }
-                _ = ticks.tick() => self.tick(),
-                () = sleep_until(wake_at.unwrap_or_else(Instant::now)), if wake_at.is_some() => {}
-            }
-        }
-        self.conclude().await
-    }
-
-    fn is_complete(&self) -> bool {
-        if self.transfer.ranges {
-            self.map.is_complete()
-        } else {
-            self.whole_done || self.transfer.total == Some(0)
-        }
-    }
-
-    /// Gives every free slot something to do.
-    fn assign_work(&mut self) {
-        let now = Instant::now();
-        for index in 0..self.slots.len().min(self.allowed()) {
-            let free = match self.slots[index].state {
-                SlotState::Idle => true,
-                SlotState::Cooling(until) => until <= now,
-                SlotState::Busy(_) | SlotState::Retired => false,
-            };
-            if !free {
-                continue;
-            }
-            let Some(lease) = self.map.lease() else {
-                // Nothing left to take over. A failed slot need not try again.
-                self.slots[index].state = SlotState::Idle;
-                continue;
-            };
-            tracing::debug!(
-                id = self.job.id,
-                slot = index,
-                start = lease.start,
-                end = lease.end(),
-                "segment assigned"
-            );
-            let stop = CancellationToken::new();
-            self.slots[index].state = SlotState::Busy(stop.clone());
-            let worker = Worker {
-                transfer: self.transfer.clone(),
-                slot: index,
-                lease,
-                connection: self.idle_connections.pop(),
-                whole: self.whole.take(),
-                stop,
-            };
-            self.workers.spawn(worker.run());
-        }
-    }
-
-    fn allowed(&self) -> usize {
-        if self.transfer.ranges {
-            *self.limit.borrow() as usize
-        } else {
-            1
-        }
-    }
-
-    /// Adapts to a changed number of connections.
-    fn apply_limit(&mut self) {
-        self.limit.mark_unchanged();
-        let allowed = self.allowed();
-        while self.slots.len() < allowed {
-            self.slots.push(Slot::new());
-        }
-        for (index, slot) in self.slots.iter_mut().enumerate() {
-            match &slot.state {
-                SlotState::Busy(stop) if index >= allowed => stop.cancel(),
-                SlotState::Busy(_) => {}
-                // An explicit change is a reason to try again everywhere.
-                _ => *slot = Slot::new(),
-            }
-        }
-    }
-
-    /// When the next waiting slot may try again.
-    fn next_retry(&self) -> Option<Instant> {
-        if self.stopping {
-            return None;
-        }
-        self.slots
-            .iter()
-            .take(self.allowed())
-            .filter_map(|slot| match slot.state {
-                SlotState::Cooling(until) => Some(until),
-                _ => None,
-            })
-            .min()
-    }
-
-    fn stop(&mut self) {
-        self.stopping = true;
-        for slot in &self.slots {
-            if let SlotState::Busy(stop) = &slot.state {
-                stop.cancel();
-            }
-        }
-    }
-
-    fn fail(&mut self, error: Error) {
-        self.failure.get_or_insert(error);
-        self.stop();
-    }
-
-    async fn handle(&mut self, message: Message) {
-        match message {
-            Message::Written {
-                segment,
-                offset,
-                len,
-            } => {
-                self.offline = false;
-                self.map.written(segment, offset, len);
-            }
-            Message::Synced { took } => {
-                if let Some(segments) = self.checkpoint.take() {
-                    self.save(segments).await;
-                }
-                // On slow disks, keep the time spent syncing below about ten percent.
-                let pause = self.job.config.checkpoint_interval.max(took * 10);
-                self.next_checkpoint = StdInstant::now() + pause.min(Duration::from_secs(30));
-            }
-            Message::WriteFailed(error) => {
-                self.write_failed = true;
-                self.fail(error);
-            }
-            Message::WorkerDone(done) => self.worker_done(done),
-        }
-    }
-
-    async fn save(&mut self, segments: Vec<SegmentProgress>) {
-        if let Err(error) = self.job.store.save_segments(self.job.id, segments).await {
-            self.fail(error);
-        }
-    }
-
-    fn worker_done(&mut self, done: WorkerDone) {
-        self.map.release(done.segment);
-        self.idle_connections.extend(done.connection);
-        let slot = &mut self.slots[done.slot];
-        slot.state = SlotState::Idle;
-        if done.progressed {
-            slot.failures = 0;
-        }
-        match done.ended {
-            Ended::Finished => self.whole_done = !self.transfer.ranges,
-            Ended::Stopped => {}
-            Ended::Failed(error) => {
-                if !self.transfer.ranges && !self.stopping {
-                    // The server can only start from the beginning.
-                    self.map = single_segment(self.transfer.total);
-                }
-                if !self.stopping {
-                    self.connection_failed(done.slot, error);
-                }
-            }
-        }
-    }
-
-    fn connection_failed(&mut self, index: usize, error: Error) {
-        let now = Instant::now();
-        if self.job.is_offline(&error) {
-            if !self.offline {
-                tracing::warn!(id = self.job.id, %error, "waiting for the network");
-                let _ = self
-                    .job
-                    .events
-                    .send(Event::WaitingForNetwork { id: self.job.id });
-            }
-            self.offline = true;
-            self.slots[index].state = SlotState::Cooling(now + OFFLINE_INTERVAL);
-            return;
-        }
-
-        let others_busy = self.slots.iter().any(Slot::is_busy);
-        match reaction(&error) {
-            Reaction::Stop => return self.fail(error),
-            Reaction::Refused | Reaction::BackOff if others_busy => {
-                tracing::warn!(id = self.job.id, %error, "using one connection less");
-                self.slots[index].state = SlotState::Retired;
-                return;
-            }
-            Reaction::Refused => return self.fail(explain_refusal(error)),
-            Reaction::BackOff => {
-                // Come back with this connection alone.
-                for slot in &mut self.slots {
-                    if matches!(slot.state, SlotState::Idle) {
-                        slot.state = SlotState::Retired;
-                    }
-                }
-            }
-            Reaction::Retry => {}
-        }
-
-        let received = self.transfer.received.load(Ordering::Relaxed);
-        let others_left = self
-            .slots
-            .iter()
-            .enumerate()
-            .any(|(i, s)| i != index && !matches!(s.state, SlotState::Retired));
-        let slot = &mut self.slots[index];
-        slot.failures += 1;
-        if slot.failures == 1 {
-            slot.received_then = received;
-        }
-        if slot.failures > self.job.config.retry.max_attempts {
-            if others_left && received > slot.received_then {
-                tracing::warn!(id = self.job.id, %error, "giving up on one connection");
-                slot.state = SlotState::Retired;
-            } else {
-                self.fail(error);
-            }
-            return;
-        }
-        let delay = self.job.announce_retry(&error, slot.failures);
-        slot.state = SlotState::Cooling(now + delay);
-    }
-
-    fn tick(&mut self) {
-        self.report_progress();
-        let due = StdInstant::now() >= self.next_checkpoint;
-        if due && self.transfer.ranges && self.checkpoint.is_none() && !self.stopping {
-            // The snapshot holds only bytes written before the sync. If the queue is
-            // full, the next tick tries again.
-            let snapshot = self.map.progress();
-            if self.transfer.commands.try_send(Command::Sync).is_ok() {
-                self.checkpoint = Some(snapshot);
-            }
-        }
-    }
-
-    fn report_progress(&mut self) {
-        let received = self.transfer.received.load(Ordering::Relaxed);
-        let _ = self.job.events.send(Event::Progress(Progress {
-            id: self.job.id,
-            downloaded: self.map.bytes_written(),
-            total: self.transfer.total,
-            bytes_per_second: self.speed.update(StdInstant::now(), received),
-            connections: self.slots.iter().filter(|s| s.is_busy()).count(),
-            segments: if self.transfer.ranges {
-                self.map.progress()
-            } else {
-                Vec::new()
-            },
-        }));
-    }
-
-    /// Makes all progress durable and shuts the writer down.
-    async fn conclude(mut self) -> Result<Option<u64>> {
-        self.report_progress();
-        let complete = self.is_complete();
-        if !self.write_failed {
-            // Fails only if the writer is gone, and then `recv` below returns `None`.
-            let _ = self.transfer.commands.send(Command::Sync).await;
-            // An earlier sync may still be running; ours is the last one.
-            let mut outstanding = 1 + u32::from(self.checkpoint.take().is_some());
-            while outstanding > 0 {
-                match self.messages.recv().await {
-                    Some(Message::Synced { .. }) => outstanding -= 1,
-                    Some(Message::Written {
-                        segment,
-                        offset,
-                        len,
-                    }) => {
-                        self.map.written(segment, offset, len);
-                    }
-                    Some(Message::WorkerDone(_)) => {}
-                    Some(Message::WriteFailed(error)) => {
-                        self.write_failed = true;
-                        self.failure.get_or_insert(error);
-                        break;
-                    }
-                    None => {
-                        self.write_failed = true;
-                        self.failure
-                            .get_or_insert(Error::new(ErrorKind::Disk, "the file writer stopped"));
-                        break;
-                    }
-                }
-            }
-        }
-        if !self.write_failed && self.transfer.ranges {
-            self.save(self.map.progress()).await;
-        }
-
-        // Ends the writer by dropping every command sender, then waits for it so that the
-        // file is closed before anyone renames or deletes it.
-        let size = self.map.bytes_written();
-        self.workers.shutdown().await;
-        let Self {
-            transfer,
-            writer,
-            failure,
-            ..
-        } = self;
-        let ranges = transfer.ranges;
-        drop(transfer);
-        let file = writer
-            .await
-            .map_err(|e| Error::new(ErrorKind::Disk, format!("the file writer crashed: {e}")))?;
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        if !complete {
-            return Ok(None);
-        }
-        if !ranges {
-            // An earlier, longer attempt may have left data behind.
-            file.set_len(size)
-                .and_then(|()| file.sync_all())
-                .map_err(|e| Error::disk("cannot complete the file", &e))?;
-        }
-        Ok(Some(size))
     }
 }
