@@ -1,3 +1,5 @@
+use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How one path on the test server behaves.
@@ -5,6 +7,8 @@ use std::time::Duration;
 pub struct FileSpec {
     pub size: u64,
     pub seed: u64,
+    /// Serve this instead of generated content. Must be `size` bytes long.
+    pub body: Option<Arc<Vec<u8>>>,
     /// Honour `Range` requests. When false, every request gets a full 200 reply.
     pub ranges: bool,
     /// Send `Content-Length` on 200 replies. When false, the body is chunked.
@@ -41,14 +45,30 @@ pub struct FileSpec {
     pub redirect_to: Option<String>,
     /// Reply 403 unless the request carries exactly this `Cookie` header.
     pub require_cookie: Option<String>,
+    /// Reply 403 to visitors from this address, as servers do that tie links to the
+    /// address they were made for.
+    pub reject_visitor: Option<IpAddr>,
+    /// The server address where an older version of the file is left behind.
+    pub outdated_at: Option<IpAddr>,
+    /// The server address that always fails with status 404.
+    pub missing_at: Option<IpAddr>,
 }
 
 impl FileSpec {
+    /// A well-behaved file with the given content.
+    pub fn with_body(body: Vec<u8>) -> Self {
+        Self {
+            body: Some(Arc::new(body.clone())),
+            ..Self::new(body.len() as u64)
+        }
+    }
+
     /// A well-behaved file of `size` bytes.
     pub fn new(size: u64) -> Self {
         Self {
             size,
             seed: size ^ 0x5EED,
+            body: None,
             ranges: true,
             content_length: true,
             etag: Some("\"v1\"".into()),
@@ -70,6 +90,9 @@ impl FileSpec {
             max_parallel: None,
             redirect_to: None,
             require_cookie: None,
+            reject_visitor: None,
+            outdated_at: None,
+            missing_at: None,
         }
     }
 

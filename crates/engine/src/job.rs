@@ -5,7 +5,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,11 +16,14 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::coordinator::{Coordinator, LiveSettings};
-use crate::http::{HttpClient, Probe, RemoteFile, parse_url, redact};
+use crate::http::{HttpClient, Probe, RemoteFile, Route, parse_url, redact};
 use crate::limits::{ConnectionBudget, SpeedLimiter};
+use crate::network::Network;
 use crate::retry::{Reaction, reaction};
 use crate::segment::SegmentMap;
+use crate::source::{Source, headers_for_mirror};
 use crate::store::{Download, Store};
+use crate::zip;
 use crate::{
     DownloadId, EngineConfig, Error, ErrorKind, Event, Result, SegmentProgress, filename,
     temp_suffix,
@@ -38,6 +41,7 @@ pub(crate) struct Job {
     pub id: DownloadId,
     pub store: Store,
     pub http: Arc<HttpClient>,
+    pub network: Arc<Network>,
     pub config: Arc<EngineConfig>,
     pub events: broadcast::Sender<Event>,
     pub headers: HeaderMap,
@@ -47,10 +51,17 @@ pub(crate) struct Job {
     pub limiters: Vec<Arc<SpeedLimiter>>,
 }
 
+/// The first address that answered.
+pub(crate) struct Contact {
+    pub source: Arc<Source>,
+    /// As the user wrote it.
+    pub address: String,
+    pub probe: Probe,
+}
+
 impl Job {
     pub async fn run(self) -> Result<Outcome> {
         let mut record = self.store.get(self.id).await?;
-        let url = parse_url(&record.url)?;
         let saved = self.store.segments(self.id).await?;
 
         let all_written = !saved.is_empty() && saved.iter().all(|s| s.written == s.end);
@@ -60,34 +71,36 @@ impl Job {
                 return self.finish(record).await;
             }
             let size = record.path().and_then(|p| p.metadata().ok());
-            if size.map(|m| m.len()) == record.total {
+            let expected = record.part.as_ref().map(|p| p.size).or(record.total);
+            if size.map(|m| m.len()) == expected {
                 return Ok(Outcome::Completed);
             }
         }
 
         let has_progress = saved.iter().any(|s| s.written > s.start);
-        let Some(probe) = self.probe(&url, has_progress).await? else {
+        let Some(contact) = self.contact(&record, has_progress).await? else {
             return Ok(Outcome::Paused);
         };
+        let remote = &contact.probe.file;
         tracing::info!(
             id = self.id,
-            url = redact(&probe.file.url),
-            total = probe.file.total,
-            ranges = probe.file.ranges,
+            url = redact(&remote.url),
+            total = remote.total,
+            ranges = remote.ranges,
             "server contacted"
         );
-        let host = probe.file.url.host_str().unwrap_or_default();
-        let start = match self.store.known_host(host).await? {
-            Some(best) => best,
-            None => self.config.start_connections,
+        let known = self.store.known_host(contact.source.host()).await?;
+        let start = known.connections.unwrap_or(self.config.start_connections);
+        let settings = self.settings.borrow().clone();
+        let pieces = if settings.sequential {
+            1
+        } else {
+            settings.connections.unwrap_or(start)
         };
-        let pieces = self.settings.borrow().connections.unwrap_or(start);
-        let (file, map) = self
-            .prepare(&mut record, saved, &probe.file, pieces)
-            .await?;
+        let (file, map) = self.prepare(&mut record, saved, &contact, pieces).await?;
         let _ = self.events.send(Event::Prepared { id: self.id });
 
-        match Coordinator::start(&self, &record, url, probe, file, map, start)
+        match Coordinator::start(&self, &record, contact, file, map, start, known)
             .run()
             .await?
         {
@@ -108,14 +121,92 @@ impl Job {
         }
     }
 
-    /// Contacts the server, retrying as needed. Returns `None` if cancelled.
-    async fn probe(&self, url: &Url, has_progress: bool) -> Result<Option<Probe>> {
+    /// Finds the first address that works. Returns `None` if cancelled.
+    async fn contact(&self, record: &Download, has_progress: bool) -> Result<Option<Contact>> {
+        let original = parse_url(&record.url)?;
+        let mut failure = None;
+        for address in std::iter::once(&record.url).chain(&record.mirrors) {
+            let url = parse_url(address)?;
+            let headers = headers_for_mirror(&self.headers, &original, &url);
+            let error = match self.probe(&url, &headers, has_progress).await {
+                Ok(None) => return Ok(None),
+                Ok(Some(probe)) => {
+                    match self.open_source(record, url, headers, &probe.file).await {
+                        Ok(source) => {
+                            return Ok(Some(Contact {
+                                source: Arc::new(source),
+                                address: address.clone(),
+                                probe,
+                            }));
+                        }
+                        Err(error) => error,
+                    }
+                }
+                Err(error) => error,
+            };
+            if matches!(
+                error.kind,
+                ErrorKind::DataCapReached | ErrorKind::MeteredConnection
+            ) {
+                return Err(error);
+            }
+            if !record.mirrors.is_empty() {
+                tracing::warn!(id = self.id, %error, "an address does not work");
+            }
+            // The original address matters most to the user.
+            failure.get_or_insert(error);
+        }
+        Err(failure.unwrap_or_else(|| Error::new(ErrorKind::InvalidUrl, "no address")))
+    }
+
+    /// Finds where our data starts, which takes another request for archives.
+    async fn open_source(
+        &self,
+        record: &Download,
+        given: Url,
+        headers: HeaderMap,
+        file: &RemoteFile,
+    ) -> Result<Source> {
+        let source = Source::new(self.http.clone(), given, headers, file, 0);
+        let Some(part) = &record.part else {
+            return Ok(source);
+        };
+        if !file.ranges {
+            return Err(Error::new(
+                ErrorKind::InvalidArchive,
+                "the server cannot deliver parts of the archive any more",
+            ));
+        }
+        let end = part.offset + zip::LOCAL_LENGTH;
+        let route = self.first_route()?;
+        let header = source.read(part.offset, end, &route).await?;
+        Ok(Source {
+            offset: zip::data_offset(part.offset, &header)?,
+            ..source
+        })
+    }
+
+    fn first_route(&self) -> Result<Route> {
+        Ok(Route {
+            interface: self.network.selection()?.first(),
+            ..Route::default()
+        })
+    }
+
+    /// Contacts one server, retrying as needed. Returns `None` if cancelled.
+    async fn probe(
+        &self,
+        url: &Url,
+        headers: &HeaderMap,
+        has_progress: bool,
+    ) -> Result<Option<Probe>> {
         let mut failures = 0;
         loop {
+            let route = self.first_route()?;
             let result = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => return Ok(None),
-                result = self.http.probe(url, &self.headers) => result,
+                result = self.http.probe(url, headers, &route) => result,
             };
             let error = match result {
                 Ok(probe) => return Ok(Some(probe)),
@@ -167,21 +258,29 @@ impl Job {
         &self,
         record: &mut Download,
         saved: Vec<SegmentProgress>,
-        remote: &RemoteFile,
+        contact: &Contact,
         pieces: u32,
     ) -> Result<(File, SegmentMap)> {
+        let remote = &contact.probe.file;
+        // An archive is larger than the part of it that we want.
+        let total = match &record.part {
+            Some(part) => Some(part.length),
+            None => remote.total,
+        };
         let disk = |action: &str, e: io::Error| Error::disk(action, &e);
         let temp = record.temp_path().filter(|p| p.is_file());
         let written: u64 = saved.iter().map(|s| s.written - s.start).sum();
 
+        // The place of a file in an archive was looked up in one version of the archive.
+        let matters = written > 0 || record.part.is_some();
+        if matters && !record.is_unchanged(remote) {
+            return Err(Error::new(
+                ErrorKind::RemoteChanged,
+                "the file on the server changed since the download was paused",
+            ));
+        }
         if written > 0 {
-            if record.total != remote.total || !record.validators.compatible(&remote.validators) {
-                return Err(Error::new(
-                    ErrorKind::RemoteChanged,
-                    "the file on the server changed since the download was paused",
-                ));
-            }
-            if let Some((temp, total)) = temp.as_ref().zip(remote.total)
+            if let Some((temp, total)) = temp.as_ref().zip(total)
                 && remote.ranges
                 && let Some(map) = SegmentMap::restore(total, &saved)
             {
@@ -210,14 +309,16 @@ impl Job {
                 .map_err(|e| disk("cannot open the partial file", e))?,
             None => self.create_file(record, remote)?,
         };
-        record.total = remote.total;
+        record.total = total;
         record.resumable = Some(remote.ranges);
         record.validators = remote.validators.clone();
+        record.validated_host = Some(contact.source.host().to_owned());
 
-        if let Some(total) = remote.total {
-            self.check_space(&record.directory, total)?;
+        if let Some(total) = total {
+            let unpacked = record.part.as_ref().map_or(0, |p| p.size);
+            self.check_space(&record.directory, total + unpacked)?;
         }
-        let map = match remote.total.filter(|_| remote.ranges) {
+        let map = match total.filter(|_| remote.ranges) {
             Some(total) => {
                 self.config
                     .platform
@@ -225,7 +326,7 @@ impl Job {
                     .map_err(|e| disk("cannot reserve space for the file", e))?;
                 SegmentMap::new(total, pieces as usize, self.config.min_segment)
             }
-            None => single_segment(remote.total),
+            None => single_segment(total),
         };
         // Progress of a download that cannot resume is worthless, so none is stored.
         let segments = if remote.ranges {
@@ -287,11 +388,49 @@ impl Job {
         Err(Error::new(ErrorKind::Disk, "no unused file name found"))
     }
 
+    /// Unpacks and verifies the complete temporary file. Returns the file to rename.
+    async fn verify(&self, record: &Download, temp: &Path) -> Result<PathBuf> {
+        if record.part.is_none() && record.checksum.is_none() {
+            return Ok(temp.to_owned());
+        }
+        let _ = self.events.send(Event::Verifying { id: self.id });
+        let (part, checksum) = (record.part.clone(), record.checksum.clone());
+        let temp = temp.to_owned();
+        let work = move || {
+            let mut ready = temp.clone();
+            if let Some(part) = part {
+                ready.as_mut_os_string().push(".unpacked");
+                part.unpack(&temp, &ready)?;
+            }
+            if let Some(checksum) = checksum {
+                let matches = checksum
+                    .matches(&ready)
+                    .map_err(|e| Error::disk("cannot verify the file", &e))?;
+                if !matches {
+                    return Err(Error::new(
+                        ErrorKind::ChecksumMismatch,
+                        "the downloaded file does not match the expected checksum",
+                    ));
+                }
+            }
+            if ready != temp {
+                // If we crash here, this one file is simply downloaded again.
+                std::fs::remove_file(&temp)
+                    .map_err(|e| Error::disk("cannot delete the packed data", &e))?;
+            }
+            Ok(ready)
+        };
+        tokio::task::spawn_blocking(work)
+            .await
+            .map_err(|e| Error::new(ErrorKind::InvalidState, format!("verifying crashed: {e}")))?
+    }
+
     /// Gives the complete temporary file its final name.
     async fn finish(&self, record: Download) -> Result<Outcome> {
         let (Some(temp), Some(base)) = (record.temp_path(), record.file_name.as_ref()) else {
             return Err(Error::new(ErrorKind::InvalidState, "the file has no name"));
         };
+        let temp = self.verify(&record, &temp).await?;
         let platform = &self.config.platform;
         if let Err(error) = platform.mark_from_internet(&temp) {
             // FAT and exFAT cannot store the mark.

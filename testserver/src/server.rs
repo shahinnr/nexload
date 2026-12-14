@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::io;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -38,6 +38,8 @@ pub struct Stats {
     pub body_bytes: AtomicU64,
     active: AtomicUsize,
     peak: AtomicUsize,
+    /// File bytes by the address of the visitor and of the server.
+    by_address: Mutex<HashMap<IpAddr, u64>>,
 }
 
 impl Stats {
@@ -51,6 +53,13 @@ impl Stats {
 
     pub fn body_bytes(&self) -> u64 {
         self.body_bytes.load(Ordering::SeqCst)
+    }
+
+    /// File bytes sent from a server address or to a visitor's address. Only tells the two
+    /// apart if they differ.
+    pub fn body_bytes_of(&self, address: [u8; 4]) -> u64 {
+        let by_address = lock(&self.by_address);
+        by_address.get(&address.into()).copied().unwrap_or(0)
     }
 
     /// Highest number of file transfers that ran at the same time.
@@ -98,9 +107,31 @@ impl TestServer {
             .expect("bind loopback port")
     }
 
+    /// Starts one server that answers on several loopback addresses with the same port,
+    /// like a site with several IP addresses.
+    pub async fn start_on(addresses: &[[u8; 4]]) -> Self {
+        Self::bind_all(addresses, 0, None, false)
+            .await
+            .expect("bind loopback addresses")
+    }
+
     pub async fn bind(port: u16, total_bps: Option<u64>, tls: bool) -> io::Result<Self> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
-        let address = listener.local_addr()?;
+        Self::bind_all(&[Ipv4Addr::LOCALHOST.octets()], port, total_bps, tls).await
+    }
+
+    async fn bind_all(
+        addresses: &[[u8; 4]],
+        mut port: u16,
+        total_bps: Option<u64>,
+        tls: bool,
+    ) -> io::Result<Self> {
+        let mut listeners = Vec::new();
+        for address in addresses {
+            let listener = TcpListener::bind((Ipv4Addr::from(*address), port)).await?;
+            port = listener.local_addr()?.port();
+            listeners.push(listener);
+        }
+        let address = listeners[0].local_addr()?;
         let (acceptor, certificate) = if tls {
             let (acceptor, certificate) = self_signed();
             (Some(acceptor), Some(certificate))
@@ -114,7 +145,13 @@ impl TestServer {
             total_bps,
             link_free_at: Mutex::new(Instant::now()),
         });
-        let task = tokio::spawn(accept_loop(listener, acceptor, shared.clone()));
+        let loops: Vec<_> = listeners
+            .into_iter()
+            .map(|listener| accept_loop(listener, acceptor.clone(), shared.clone()))
+            .collect();
+        let task = tokio::spawn(async move {
+            futures_util::future::join_all(loops).await;
+        });
         Ok(Self {
             address,
             shared,
@@ -193,7 +230,9 @@ async fn accept_loop(listener: TcpListener, acceptor: Option<TlsAcceptor>, share
     loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let Ok((stream, _)) = accepted else { continue };
+                let Ok((stream, visitor)) = accepted else { continue };
+                let Ok(here) = stream.local_addr() else { continue };
+                let ends = Ends { here: here.ip(), visitor: visitor.ip() };
                 shared.stats.connections.fetch_add(1, Ordering::SeqCst);
                 let shared = shared.clone();
                 let acceptor = acceptor.clone();
@@ -201,10 +240,10 @@ async fn accept_loop(listener: TcpListener, acceptor: Option<TlsAcceptor>, share
                     match acceptor {
                         Some(acceptor) => {
                             if let Ok(stream) = acceptor.accept(stream).await {
-                                serve(stream, shared).await;
+                                serve(stream, shared, ends).await;
                             }
                         }
-                        None => serve(stream, shared).await,
+                        None => serve(stream, shared, ends).await,
                     }
                 });
             }
@@ -213,10 +252,21 @@ async fn accept_loop(listener: TcpListener, acceptor: Option<TlsAcceptor>, share
     }
 }
 
-async fn serve(stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static, shared: Arc<Shared>) {
+/// The two addresses of a connection.
+#[derive(Debug, Clone, Copy)]
+struct Ends {
+    here: IpAddr,
+    visitor: IpAddr,
+}
+
+async fn serve(
+    stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    shared: Arc<Shared>,
+    ends: Ends,
+) {
     let service = service_fn(move |request| {
         let shared = shared.clone();
-        async move { Ok::<_, Infallible>(respond(request, shared).await) }
+        async move { Ok::<_, Infallible>(respond(request, shared, ends).await) }
     });
     // Errors are expected here: simulated disconnects end up in this result.
     let _ = hyper::server::conn::http1::Builder::new()
@@ -245,7 +295,7 @@ fn take(counter: &mut u32) -> bool {
     }
 }
 
-async fn respond(request: Request<Incoming>, shared: Arc<Shared>) -> Response<Body> {
+async fn respond(request: Request<Incoming>, shared: Arc<Shared>, ends: Ends) -> Response<Body> {
     shared.stats.requests.fetch_add(1, Ordering::SeqCst);
     let path = request.uri().path().to_owned();
 
@@ -279,6 +329,11 @@ async fn respond(request: Request<Incoming>, shared: Arc<Shared>) -> Response<Bo
             .filter(|_| failed.is_none() && !probe && take(&mut spec.slow_left));
         let mut spec = spec.clone();
         spec.connection_bps = slow.or(spec.connection_bps);
+        if spec.outdated_at == Some(ends.here) {
+            spec.etag = Some("\"old\"".into());
+            spec.last_modified = None;
+            spec.seed ^= 1;
+        }
         (spec, failed, disconnect, stall)
     };
 
@@ -290,6 +345,12 @@ async fn respond(request: Request<Incoming>, shared: Arc<Shared>) -> Response<Bo
             HeaderValue::from_str(location).expect("valid location"),
         );
         return response;
+    }
+    if spec.reject_visitor == Some(ends.visitor) {
+        return plain(403, "this link belongs to another address");
+    }
+    if spec.missing_at == Some(ends.here) {
+        return plain(404, "not on this server");
     }
     if let Some(status) = failed {
         return with_retry_after(plain(status, "simulated failure"), &spec);
@@ -325,7 +386,7 @@ async fn respond(request: Request<Incoming>, shared: Arc<Shared>) -> Response<Bo
             return response;
         }
     };
-    file_response(spec, range, disconnect, stall, transfer)
+    file_response(spec, range, disconnect, stall, transfer, ends)
 }
 
 fn with_retry_after(mut response: Response<Body>, spec: &FileSpec) -> Response<Body> {
@@ -370,6 +431,7 @@ fn file_response(
     disconnect: Option<u64>,
     stall: Option<u64>,
     transfer: Transfer,
+    ends: Ends,
 ) -> Response<Body> {
     let (start, end) = range.unwrap_or((0, spec.size));
     let mut builder = Response::builder().status(if range.is_some() { 206 } else { 200 });
@@ -400,6 +462,8 @@ fn file_response(
 
     let sender = Sender {
         seed: spec.seed,
+        body: spec.body.clone(),
+        ends,
         start,
         position: start,
         end,
@@ -453,6 +517,8 @@ impl Drop for Transfer {
 
 struct Sender {
     seed: u64,
+    body: Option<Arc<Vec<u8>>>,
+    ends: Ends,
     start: u64,
     position: u64,
     end: u64,
@@ -486,7 +552,12 @@ impl Sender {
             stop = stop.min(limit);
         }
         let mut chunk = vec![0; (stop - self.position) as usize];
-        fill(self.seed, self.position, &mut chunk);
+        match &self.body {
+            Some(body) => {
+                chunk.copy_from_slice(&body[self.position as usize..stop as usize]);
+            }
+            None => fill(self.seed, self.position, &mut chunk),
+        }
         self.position = stop;
 
         if let Some(bps) = self.connection_bps {
@@ -510,6 +581,11 @@ impl Sender {
             .stats
             .body_bytes
             .fetch_add(chunk.len() as u64, Ordering::SeqCst);
+        let mut by_address = lock(&shared.stats.by_address);
+        for address in [self.ends.here, self.ends.visitor] {
+            *by_address.entry(address).or_default() += chunk.len() as u64;
+        }
+        drop(by_address);
         Some(Ok(chunk.into()))
     }
 }

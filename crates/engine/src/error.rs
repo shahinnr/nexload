@@ -34,6 +34,14 @@ pub enum ErrorKind {
     NotFound,
     /// The operation does not make sense in the download's current state.
     InvalidState,
+    /// The user's data cap leaves no network interface to use.
+    DataCapReached,
+    /// Only metered connections are left, and the user wants to avoid them.
+    MeteredConnection,
+    /// The finished file is not the expected one.
+    ChecksumMismatch,
+    /// Not a ZIP archive we can read, or a file in it that we cannot unpack.
+    InvalidArchive,
 }
 
 impl ErrorKind {
@@ -56,6 +64,10 @@ impl ErrorKind {
             Self::Database => "database",
             Self::NotFound => "not_found",
             Self::InvalidState => "invalid_state",
+            Self::DataCapReached => "data_cap_reached",
+            Self::MeteredConnection => "metered_connection",
+            Self::ChecksumMismatch => "checksum_mismatch",
+            Self::InvalidArchive => "invalid_archive",
         }
     }
 
@@ -174,6 +186,10 @@ mod tests {
             ErrorKind::Database,
             ErrorKind::NotFound,
             ErrorKind::InvalidState,
+            ErrorKind::DataCapReached,
+            ErrorKind::MeteredConnection,
+            ErrorKind::ChecksumMismatch,
+            ErrorKind::InvalidArchive,
         ] {
             assert_eq!(ErrorKind::parse(kind.as_str()), Some(kind));
         }

@@ -3,15 +3,15 @@
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::time::{sleep, timeout};
-use vela_engine::platform::{NativePlatform, Platform};
+use vela_engine::platform::{Date, NativePlatform, NetworkInterface, Platform};
 use vela_engine::{
     AddDownload, Download, DownloadId, Engine, EngineConfig, ErrorKind, Event, Proxy, ProxySetting,
     RetryPolicy, State, SystemProxy,
@@ -699,6 +699,7 @@ struct FakePlatform {
     capacity: AtomicU64,
     written: AtomicU64,
     free_space: Option<u64>,
+    interfaces: Mutex<Vec<NetworkInterface>>,
 }
 
 impl Platform for FakePlatform {
@@ -730,6 +731,30 @@ impl Platform for FakePlatform {
     }
     fn system_proxy(&self) -> Option<SystemProxy> {
         None
+    }
+    fn scripted_proxy(&self, _: &str) -> io::Result<Option<Vec<String>>> {
+        Ok(None)
+    }
+    fn interfaces(&self) -> io::Result<Vec<NetworkInterface>> {
+        Ok(self.interfaces.lock().unwrap().clone())
+    }
+    fn bind_to_interface(
+        &self,
+        socket: &TcpSocket,
+        interface: &NetworkInterface,
+        _: bool,
+    ) -> io::Result<()> {
+        socket.bind((interface.ipv4.unwrap(), 0).into())
+    }
+    fn received_bytes(&self) -> Option<u64> {
+        None
+    }
+    fn local_date(&self) -> Date {
+        Date {
+            year: 2026,
+            month: 1,
+            day: 1,
+        }
     }
 }
 

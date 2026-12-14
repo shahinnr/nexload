@@ -3,10 +3,15 @@
 //! One [`Connection`] is exactly one TCP connection speaking HTTP/1.1, so running
 //! several of them gives real parallelism. A pooling client would hide that.
 
+use std::collections::HashMap;
 use std::future::Future;
-use std::net::SocketAddr;
-use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::io;
+use std::net::{IpAddr, SocketAddr};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -21,23 +26,35 @@ use hyper::http::response::Parts;
 use hyper::{Request, StatusCode};
 use hyper_util::rt::TokioIo;
 use rustls::ClientConfig;
-use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::pki_types::ServerName;
 use rustls_platform_verifier::Verifier;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::net::TcpStream;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 use tokio_rustls::TlsConnector;
 use url::Url;
 
-use crate::platform::Platform;
-use crate::proxy::{Proxy, ProxyKind, ProxySetting};
-use crate::{Error, ErrorKind, Result};
+use crate::dns::CachedResolver;
+use crate::limits::SpeedLimiter;
+use crate::network::Network;
+use crate::platform::{NetworkInterface, Platform};
+use crate::proxy::{Proxy, ProxyKind, ProxySetting, SystemProxy};
+use crate::{EngineConfig, Error, ErrorKind, Result};
 
 const MAX_REDIRECTS: usize = 10;
 
 /// Delay before also trying the next address of a host (RFC 8305).
 const ADDRESS_STAGGER: Duration = Duration::from_millis(250);
+
+/// How long connecting may take when there are other addresses to use instead.
+const IMPATIENT: Duration = Duration::from_secs(5);
+
+/// Server addresses that did not work are avoided for this long.
+const AVOID_ADDRESS: Duration = Duration::from_secs(10 * 60);
+
+/// How long the answer of a proxy script is reused for a host.
+const PROXY_SCRIPT_MEMORY: Duration = Duration::from_secs(5 * 60);
 
 /// Parses a download address, accepting only what the engine can fetch.
 pub(crate) fn parse_url(text: &str) -> Result<Url> {
@@ -97,6 +114,18 @@ pub(crate) struct Fetch<'a> {
     /// Half-open byte range.
     pub range: Option<(u64, u64)>,
     pub if_range: Option<&'a str>,
+    pub route: &'a Route,
+}
+
+/// How to reach a server. By default the system decides.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Route {
+    /// Connect to this address of this host instead of any.
+    pub address: Option<(String, IpAddr)>,
+    /// Use this network adapter instead of the system's choice.
+    pub interface: Option<NetworkInterface>,
+    /// There are other routes to try, so do not wait long for this one.
+    pub impatient: bool,
 }
 
 /// A response whose body has not been read yet.
@@ -112,6 +141,10 @@ pub(crate) struct Connection {
     sender: SendRequest<Empty<Bytes>>,
     /// Set when requests must name the full URL and authenticate to a proxy.
     plain_proxy: Option<Proxy>,
+    /// The server's address, unless a proxy is in between.
+    pub peer: Option<IpAddr>,
+    /// Speed limit of the network interface in use.
+    pub limiter: Option<Arc<SpeedLimiter>>,
     _driver: AbortOnDrop,
 }
 
@@ -126,10 +159,70 @@ impl Drop for AbortOnDrop {
 trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 
+/// Counts everything that goes over a connection, including headers and encryption.
+struct Counted {
+    stream: TcpStream,
+    received: Arc<AtomicU64>,
+    /// Both directions, as data plans count them.
+    interface: Option<Arc<AtomicU64>>,
+}
+
+impl Counted {
+    fn add(&self, bytes: usize) {
+        if let Some(interface) = &self.interface {
+            interface.fetch_add(bytes as u64, Ordering::Relaxed);
+        }
+    }
+}
+
+impl AsyncRead for Counted {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buffer.filled().len();
+        let result = Pin::new(&mut self.stream).poll_read(cx, buffer);
+        let bytes = buffer.filled().len() - before;
+        self.received.fetch_add(bytes as u64, Ordering::Relaxed);
+        self.add(bytes);
+        result
+    }
+}
+
+impl AsyncWrite for Counted {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        data: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let result = Pin::new(&mut self.stream).poll_write(cx, data);
+        if let Poll::Ready(Ok(bytes)) = &result {
+            self.add(*bytes);
+        }
+        result
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct HttpClient {
     tls: Arc<ClientConfig>,
     proxy: ProxySetting,
+    resolver: Arc<CachedResolver>,
+    /// Counts the traffic of each interface.
+    network: Arc<Network>,
+    /// Bytes received over all connections.
+    received: Arc<AtomicU64>,
+    avoided: Mutex<HashMap<(String, IpAddr), Instant>>,
+    scripted: Mutex<HashMap<String, (Option<SystemProxy>, Instant)>>,
     platform: Arc<dyn Platform>,
     user_agent: HeaderValue,
     connect_timeout: Duration,
@@ -138,12 +231,9 @@ pub(crate) struct HttpClient {
 
 impl HttpClient {
     pub fn new(
-        proxy: ProxySetting,
-        platform: Arc<dyn Platform>,
-        user_agent: &str,
-        connect_timeout: Duration,
-        response_timeout: Duration,
-        extra_roots: Vec<CertificateDer<'static>>,
+        config: &EngineConfig,
+        resolver: Arc<CachedResolver>,
+        network: Arc<Network>,
     ) -> Result<Self> {
         let tls_error = |e: rustls::Error| {
             Error::new(ErrorKind::Certificate, format!("cannot set up TLS: {e}"))
@@ -151,10 +241,10 @@ impl HttpClient {
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         // Uses the certificate store of the operating system, so certificates installed
         // by companies or antivirus software work as they do in a browser.
-        let verifier = if extra_roots.is_empty() {
+        let verifier = if config.extra_roots.is_empty() {
             Verifier::new(provider.clone())
         } else {
-            Verifier::new_with_extra_roots(extra_roots, provider.clone())
+            Verifier::new_with_extra_roots(config.extra_roots.clone(), provider.clone())
         }
         .map_err(tls_error)?;
         let mut tls = ClientConfig::builder_with_provider(provider)
@@ -167,13 +257,95 @@ impl HttpClient {
         tls.alpn_protocols = vec![b"http/1.1".to_vec()];
         Ok(Self {
             tls: Arc::new(tls),
-            proxy,
-            platform,
-            user_agent: HeaderValue::from_str(user_agent)
+            proxy: config.proxy.clone(),
+            resolver,
+            network,
+            received: Arc::default(),
+            avoided: Mutex::default(),
+            scripted: Mutex::default(),
+            platform: config.platform.clone(),
+            user_agent: HeaderValue::from_str(&config.user_agent)
                 .map_err(|_| Error::new(ErrorKind::InvalidInput, "invalid user agent"))?,
-            connect_timeout,
-            response_timeout,
+            connect_timeout: config.connect_timeout,
+            response_timeout: config.read_timeout,
         })
+    }
+
+    /// Bytes received over all connections since the start.
+    pub fn received(&self) -> u64 {
+        self.received.load(Ordering::Relaxed)
+    }
+
+    /// All addresses of a server between which connections can be spread.
+    ///
+    /// Empty if a proxy is in between, because then the proxy decides.
+    pub async fn addresses(&self, url: &Url) -> Result<Vec<IpAddr>> {
+        if self.proxy_for(url).await?.is_some() {
+            return Ok(Vec::new());
+        }
+        let host = origin(url).1;
+        let all = self.resolver.resolve(&host).await?;
+        let mut avoided = self.avoided.lock().unwrap_or_else(PoisonError::into_inner);
+        avoided.retain(|_, since| since.elapsed() < AVOID_ADDRESS);
+        let good: Vec<IpAddr> = all
+            .iter()
+            .copied()
+            .filter(|a| !avoided.contains_key(&(host.clone(), *a)))
+            .collect();
+        Ok(if good.is_empty() { all } else { good })
+    }
+
+    /// Remembers for a while that one address of a server is no good.
+    pub fn avoid(&self, host: &str, address: IpAddr) {
+        self.avoided
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert((host.to_owned(), address), Instant::now());
+    }
+
+    async fn proxy_for(&self, url: &Url) -> Result<Option<Proxy>> {
+        match &self.proxy {
+            ProxySetting::Direct => return Ok(None),
+            ProxySetting::Manual(proxy) => return Ok(Some(proxy.clone())),
+            ProxySetting::System => {}
+        }
+        // Like in browsers, a script has priority over the fixed setting.
+        if let Some(proxies) = self.scripted_proxy(url).await? {
+            return Ok(proxies.and_then(|p| p.proxy_for(url)));
+        }
+        Ok(self.platform.system_proxy().and_then(|p| p.proxy_for(url)))
+    }
+
+    /// Outer `None`: there is no script. Inner `None`: the script wants no proxy.
+    async fn scripted_proxy(&self, url: &Url) -> Result<Option<Option<SystemProxy>>> {
+        // As browsers do, reveal only the server to the script, not the full address.
+        let site = url.origin().ascii_serialization() + "/";
+        let known = |map: &HashMap<String, (Option<SystemProxy>, Instant)>| {
+            map.get(&site)
+                .filter(|(_, since)| since.elapsed() < PROXY_SCRIPT_MEMORY)
+                .map(|(proxy, _)| proxy.clone())
+        };
+        let lock = || self.scripted.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(proxy) = known(&lock()) {
+            return Ok(Some(proxy));
+        }
+        let (platform, address) = (self.platform.clone(), site.clone());
+        let answer = tokio::task::spawn_blocking(move || platform.scripted_proxy(&address))
+            .await
+            .map_err(|e| Error::new(ErrorKind::Proxy, format!("proxy script: {e}")))?
+            .map_err(|e| Error::new(ErrorKind::Proxy, format!("the proxy script failed: {e}")))?;
+        let Some(proxies) = answer else {
+            return Ok(None);
+        };
+        // The first one is the preferred one; the rest are for when it is down.
+        let proxy = match proxies.first() {
+            None => None,
+            Some(first) => Some(SystemProxy::parse(first, "").ok_or_else(|| {
+                Error::new(ErrorKind::Proxy, "the proxy script gave an unusable proxy")
+            })?),
+        };
+        lock().insert(site, (proxy.clone(), Instant::now()));
+        Ok(Some(proxy))
     }
 
     /// Sends a GET request and follows redirects. `connection` is reused if it fits.
@@ -224,7 +396,7 @@ impl HttpClient {
                 Err(error) => tracing::debug!(%error, "reused connection failed"),
             }
         }
-        let mut connection = self.connect(url).await?;
+        let mut connection = self.connect(url, fetch.route).await?;
         let request = self.request(url, fetch, &connection)?;
         let (head, body) = self.exchange(&mut connection, request).await?;
         Ok((head, body, connection))
@@ -318,29 +490,46 @@ impl HttpClient {
         Ok(request)
     }
 
-    async fn connect(&self, url: &Url) -> Result<Connection> {
-        timeout(self.connect_timeout, self.connect_inner(url))
+    async fn connect(&self, url: &Url, route: &Route) -> Result<Connection> {
+        let patience = if route.impatient {
+            self.connect_timeout.min(IMPATIENT)
+        } else {
+            self.connect_timeout
+        };
+        timeout(patience, self.connect_inner(url, route))
             .await
             .map_err(|_| Error::new(ErrorKind::Timeout, "connecting took too long"))?
     }
 
-    async fn connect_inner(&self, url: &Url) -> Result<Connection> {
+    async fn connect_inner(&self, url: &Url, route: &Route) -> Result<Connection> {
         let origin = origin(url);
         let (scheme, host, port) = (&origin.0, origin.1.as_str(), origin.2);
         let secure = scheme == "https";
-        let proxy = match &self.proxy {
-            ProxySetting::Direct => None,
-            ProxySetting::Manual(proxy) => Some(proxy.clone()),
-            ProxySetting::System => self.platform.system_proxy().and_then(|p| p.proxy_for(url)),
-        };
-
         let mut plain_proxy = None;
-        let stream: Box<dyn Stream> = match proxy {
-            None => Box::new(connect_tcp(host, port).await?),
+        let mut peer = None;
+        let limiter;
+        let stream: Box<dyn Stream> = match self.proxy_for(url).await? {
+            None => {
+                let tcp = self.connect_tcp(host, port, route).await?;
+                peer = tcp.peer_addr().ok().map(|a| a.ip());
+                let (tcp, limit) = self.count(tcp);
+                limiter = limit;
+                Box::new(tcp)
+            }
             Some(proxy) => {
-                let mut tcp = connect_tcp(&proxy.host, proxy.port)
+                // A proxy on this computer is not reached through any adapter.
+                let is_local = proxy.host.eq_ignore_ascii_case("localhost")
+                    || proxy.host.parse().is_ok_and(|a: IpAddr| a.is_loopback());
+                let to_proxy = Route {
+                    interface: route.interface.clone().filter(|_| !is_local),
+                    ..Route::default()
+                };
+                let tcp = self
+                    .connect_tcp(&proxy.host, proxy.port, &to_proxy)
                     .await
                     .map_err(|e| Error::new(ErrorKind::Proxy, format!("proxy: {e}")))?;
+                let (mut tcp, limit) = self.count(tcp);
+                limiter = limit;
                 match proxy.kind {
                     ProxyKind::Http if secure => {
                         open_tunnel(&mut tcp, host, port, proxy.credentials.as_ref()).await?;
@@ -395,7 +584,67 @@ impl HttpClient {
             origin,
             sender,
             plain_proxy,
+            peer,
+            limiter,
             _driver: driver,
+        })
+    }
+
+    /// Counts the traffic of a connection for the interface it goes through.
+    fn count(&self, stream: TcpStream) -> (Counted, Option<Arc<SpeedLimiter>>) {
+        let local = stream.local_addr().ok().map(|a| a.ip());
+        let counted = Counted {
+            stream,
+            received: self.received.clone(),
+            interface: local.and_then(|local| self.network.counter_for(local)),
+        };
+        (
+            counted,
+            local.and_then(|local| self.network.limiter_for(local)),
+        )
+    }
+
+    /// Connects to the first address that answers, giving each a short head start.
+    async fn connect_tcp(&self, host: &str, port: u16, route: &Route) -> Result<TcpStream> {
+        let interface = route.interface.as_ref();
+        let mut addresses = match &route.address {
+            Some((only_for, address)) if only_for == host => vec![*address],
+            _ => self.resolver.resolve(host).await?,
+        };
+        addresses.retain(|a| interface.is_none_or(|i| i.speaks(a)));
+        let mut attempts: FuturesUnordered<_> = alternate_families(addresses)
+            .into_iter()
+            .enumerate()
+            .map(|(i, address)| async move {
+                tokio::time::sleep(ADDRESS_STAGGER * i as u32).await;
+                let socket = if address.is_ipv6() {
+                    TcpSocket::new_v6()?
+                } else {
+                    TcpSocket::new_v4()?
+                };
+                if let Some(interface) = interface {
+                    self.platform
+                        .bind_to_interface(&socket, interface, address.is_ipv6())?;
+                }
+                socket.connect(SocketAddr::new(address, port)).await
+            })
+            .collect();
+        let mut failure = None;
+        while let Some(result) = attempts.next().await {
+            match result {
+                Ok(stream) => {
+                    let _ = stream.set_nodelay(true);
+                    return Ok(stream);
+                }
+                Err(error) => failure = Some(error),
+            }
+        }
+        Err(match failure {
+            Some(error) => Error::network(&format!("cannot connect to {host}"), &error),
+            None => Error::new(
+                ErrorKind::Network,
+                format!("{host} has no address that this network can reach"),
+            ),
         })
     }
 }
@@ -443,39 +692,9 @@ fn url_credentials(url: &Url) -> Option<HeaderValue> {
     HeaderValue::from_str(&basic(&login)).ok()
 }
 
-/// Connects to the first address that answers, giving each a short head start.
-async fn connect_tcp(host: &str, port: u16) -> Result<TcpStream> {
-    let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
-        .await
-        .map_err(|e| Error::network(&format!("cannot find {host}"), &e))?
-        .collect();
-    let mut attempts: FuturesUnordered<_> = alternate_families(addresses)
-        .into_iter()
-        .enumerate()
-        .map(|(i, address)| async move {
-            tokio::time::sleep(ADDRESS_STAGGER * i as u32).await;
-            TcpStream::connect(address).await
-        })
-        .collect();
-    let mut failure = None;
-    while let Some(result) = attempts.next().await {
-        match result {
-            Ok(stream) => {
-                let _ = stream.set_nodelay(true);
-                return Ok(stream);
-            }
-            Err(error) => failure = Some(error),
-        }
-    }
-    Err(match failure {
-        Some(error) => Error::network(&format!("cannot connect to {host}"), &error),
-        None => Error::new(ErrorKind::Network, format!("{host} has no address")),
-    })
-}
-
 /// Interleaves IPv6 and IPv4, so a broken family costs one short delay at most.
-fn alternate_families(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
-    let first_is_v6 = addresses.first().is_some_and(SocketAddr::is_ipv6);
+fn alternate_families(addresses: Vec<IpAddr>) -> Vec<IpAddr> {
+    let first_is_v6 = addresses.first().is_some_and(IpAddr::is_ipv6);
     let (first, second): (Vec<_>, Vec<_>) = addresses
         .into_iter()
         .partition(|a| a.is_ipv6() == first_is_v6);
@@ -491,7 +710,7 @@ fn alternate_families(addresses: Vec<SocketAddr>) -> Vec<SocketAddr> {
 
 /// Asks an HTTP proxy for a raw connection to `host`.
 async fn open_tunnel(
-    stream: &mut TcpStream,
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
     host: &str,
     port: u16,
     credentials: Option<&(String, String)>,
@@ -590,13 +809,14 @@ pub(crate) struct Probe {
 
 impl HttpClient {
     /// Asks for the first byte to learn the size and whether ranges work.
-    pub async fn probe(&self, url: &Url, headers: &HeaderMap) -> Result<Probe> {
+    pub async fn probe(&self, url: &Url, headers: &HeaderMap, route: &Route) -> Result<Probe> {
         let mut fetch = Fetch {
             url,
             credentials_for: url,
             headers,
             range: Some((0, 1)),
             if_range: None,
+            route,
         };
         let mut response = self.fetch(&fetch, None).await?;
         let mut empty = false;
@@ -919,18 +1139,11 @@ mod tests {
 
     #[test]
     fn address_families_alternate() {
-        let parse = |list: &[&str]| -> Vec<SocketAddr> {
-            list.iter().map(|a| a.parse().unwrap()).collect()
-        };
+        let parse =
+            |list: &[&str]| -> Vec<IpAddr> { list.iter().map(|a| a.parse().unwrap()).collect() };
         assert_eq!(
-            alternate_families(parse(&[
-                "[::1]:1",
-                "[::2]:1",
-                "1.1.1.1:1",
-                "2.2.2.2:1",
-                "3.3.3.3:1"
-            ])),
-            parse(&["[::1]:1", "1.1.1.1:1", "[::2]:1", "2.2.2.2:1", "3.3.3.3:1"])
+            alternate_families(parse(&["::1", "::2", "1.1.1.1", "2.2.2.2", "3.3.3.3"])),
+            parse(&["::1", "1.1.1.1", "::2", "2.2.2.2", "3.3.3.3"])
         );
     }
 }

@@ -27,7 +27,7 @@ pub(crate) enum Command {
     },
     /// Make everything written so far survive a power loss.
     Sync,
-    Forward(WorkerDone),
+    Forward(Box<WorkerDone>),
 }
 
 /// What the coordinator hears from the writer and, through it, from connections.
@@ -41,7 +41,7 @@ pub(crate) enum Message {
         took: Duration,
     },
     WriteFailed(Error),
-    WorkerDone(WorkerDone),
+    WorkerDone(Box<WorkerDone>),
 }
 
 /// Starts the writer. It ends, returning the file, when all command senders are gone.

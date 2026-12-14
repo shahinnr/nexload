@@ -74,23 +74,27 @@ const STRATEGIES: [(&str, Option<u32>); 4] = [
     ("Adaptive", None),
 ];
 
-/// Runs everything and prints a Markdown table. Files go to a folder in `directory`.
-pub async fn run(directory: &Path) -> Result<()> {
+/// A measurement is given up after this long.
+const TOO_LONG: Duration = Duration::from_secs(180);
+
+/// Runs the scenarios whose name contains `filter` and prints a Markdown table. Files go
+/// to a folder in `directory`.
+pub async fn run(directory: &Path, filter: &str) -> Result<()> {
     print!("| Scenario | Size |");
     for (name, _) in STRATEGIES {
         print!(" {name} |");
     }
     println!();
     println!("|---|---|{}", "---|".repeat(STRATEGIES.len()));
-    for scenario in SCENARIOS {
+    for scenario in SCENARIOS.iter().filter(|s| s.name.contains(filter)) {
         print!("| {} | {} MB |", scenario.name, scenario.size / MB);
         for (_, connections) in STRATEGIES {
             let result = measure(scenario, connections, directory).await?;
-            print!(
-                " {:.1} s ({} conn) |",
-                result.time.as_secs_f64(),
-                result.peak
-            );
+            match result.time {
+                Some(time) => print!(" {:.1} s", time.as_secs_f64()),
+                None => print!(" over {} s", TOO_LONG.as_secs()),
+            }
+            print!(" ({} conn) |", result.peak);
             std::io::Write::flush(&mut std::io::stdout())?;
         }
         println!();
@@ -99,7 +103,8 @@ pub async fn run(directory: &Path) -> Result<()> {
 }
 
 struct Measurement {
-    time: Duration,
+    /// `None` if it took too long.
+    time: Option<Duration>,
     /// Most parallel transfers the server saw.
     peak: usize,
 }
@@ -131,21 +136,29 @@ async fn measure(
     let mut events = engine.subscribe();
     let begin = Instant::now();
     engine.start(id).await?;
-    let time = loop {
-        match events.recv().await {
-            Ok(Event::StateChanged { state, error, .. }) => match state {
-                State::Completed => break begin.elapsed(),
-                State::Active => {}
-                _ => bail!("{}: {error:?}", scenario.name),
-            },
-            Ok(_) | Err(RecvError::Lagged(_)) => {}
-            Err(RecvError::Closed) => bail!("the engine stopped"),
+    let finished = async {
+        loop {
+            match events.recv().await {
+                Ok(Event::StateChanged { state, error, .. }) => match state {
+                    State::Completed => return Ok(begin.elapsed()),
+                    State::Active => {}
+                    _ => bail!("{}: {error:?}", scenario.name),
+                },
+                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Err(RecvError::Closed) => bail!("the engine stopped"),
+            }
         }
     };
-    let path = engine.get(id).await?.path().context("no file name")?;
-    let wrong = first_mismatch(&mut std::fs::File::open(path)?, spec.seed, spec.size)?;
-    if let Some(offset) = wrong {
-        bail!("{}: the file is wrong at byte {offset}", scenario.name);
+    let time = match tokio::time::timeout(TOO_LONG, finished).await {
+        Ok(time) => Some(time?),
+        Err(_) => None,
+    };
+    if time.is_some() {
+        let path = engine.get(id).await?.path().context("no file name")?;
+        let wrong = first_mismatch(&mut std::fs::File::open(path)?, spec.seed, spec.size)?;
+        if let Some(offset) = wrong {
+            bail!("{}: the file is wrong at byte {offset}", scenario.name);
+        }
     }
     let peak = server.stats().peak_parallel();
     engine.shutdown().await;

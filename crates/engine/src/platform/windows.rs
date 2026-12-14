@@ -11,7 +11,8 @@ use std::os::windows::io::AsRawHandle;
 use std::path::{Path, absolute};
 use std::ptr;
 
-use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+use tokio::net::TcpSocket;
+use windows_sys::Win32::Foundation::{ERROR_SUCCESS, SYSTEMTIME};
 use windows_sys::Win32::NetworkManagement::IpHelper::GetNetworkConnectivityHint;
 use windows_sys::Win32::Networking::WinSock::{
     NL_NETWORK_CONNECTIVITY_HINT, NetworkConnectivityLevelHintLocalAccess,
@@ -23,8 +24,9 @@ use windows_sys::Win32::System::Ioctl::FSCTL_SET_SPARSE;
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW,
 };
+use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 
-use super::Platform;
+use super::{Date, NetworkInterface, Platform, windows_network};
 use crate::proxy::SystemProxy;
 
 #[derive(Debug, Default)]
@@ -122,6 +124,48 @@ impl Platform for WindowsPlatform {
         let servers = registry_text("ProxyServer")?;
         let bypass = registry_text("ProxyOverride").unwrap_or_default();
         SystemProxy::parse(&servers, &bypass)
+    }
+
+    fn scripted_proxy(&self, url: &str) -> io::Result<Option<Vec<String>>> {
+        let Some(script) = registry_text("AutoConfigURL").filter(|s| !s.trim().is_empty()) else {
+            return Ok(None);
+        };
+        let proxies = windows_network::run_proxy_script(script.trim(), url)?.unwrap_or_default();
+        Ok(Some(
+            proxies
+                .split([';', ' '])
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned)
+                .collect(),
+        ))
+    }
+
+    fn interfaces(&self) -> io::Result<Vec<NetworkInterface>> {
+        windows_network::interfaces()
+    }
+
+    fn bind_to_interface(
+        &self,
+        socket: &TcpSocket,
+        interface: &NetworkInterface,
+        v6: bool,
+    ) -> io::Result<()> {
+        windows_network::bind(socket, interface, v6)
+    }
+
+    fn received_bytes(&self) -> Option<u64> {
+        windows_network::received_bytes()
+    }
+
+    fn local_date(&self) -> Date {
+        let mut now = SYSTEMTIME::default();
+        // SAFETY: `now` is a valid output buffer.
+        unsafe { GetLocalTime(&mut now) };
+        Date {
+            year: now.wYear,
+            month: now.wMonth,
+            day: now.wDay,
+        }
     }
 }
 

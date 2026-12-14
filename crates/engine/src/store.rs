@@ -11,8 +11,11 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
-use crate::http::Validators;
-use crate::{Error, ErrorKind, Result, SegmentProgress};
+use crate::http::{RemoteFile, Validators};
+use crate::platform::Date;
+use crate::source::check_same_file;
+use crate::zip::Part;
+use crate::{Checksum, Error, ErrorKind, Result, SegmentProgress};
 
 /// Each entry upgrades the schema by one version. Never edit an entry after release.
 const MIGRATIONS: &[&str] = &[
@@ -52,6 +55,21 @@ const MIGRATIONS: &[&str] = &[
         host        TEXT PRIMARY KEY,
         connections INTEGER NOT NULL,
         updated_at  INTEGER NOT NULL
+    ) WITHOUT ROWID;
+",
+    // `day` is written as YYYYMMDD. `part` describes a file inside an archive.
+    "
+    ALTER TABLE downloads ADD COLUMN mirrors TEXT NOT NULL DEFAULT '[]';
+    ALTER TABLE downloads ADD COLUMN checksum TEXT;
+    ALTER TABLE downloads ADD COLUMN sequential INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE downloads ADD COLUMN part TEXT;
+    ALTER TABLE downloads ADD COLUMN validated_host TEXT;
+    ALTER TABLE hosts ADD COLUMN single_interface INTEGER NOT NULL DEFAULT 0;
+    CREATE TABLE traffic (
+        interface TEXT NOT NULL,
+        day       INTEGER NOT NULL,
+        bytes     INTEGER NOT NULL,
+        PRIMARY KEY (interface, day)
     ) WITHOUT ROWID;
 ",
 ];
@@ -115,18 +133,68 @@ pub struct Download {
     pub connections: Option<u32>,
     /// Bytes per second.
     pub speed_limit: Option<u64>,
+    /// More addresses of the same file.
+    pub mirrors: Vec<String>,
+    pub checksum: Option<Checksum>,
+    /// Fetch the beginning first.
+    pub sequential: bool,
     /// Seconds since the Unix epoch.
     pub created_at: i64,
     pub completed_at: Option<i64>,
     pub(crate) headers: Vec<(String, String)>,
     pub(crate) temp_name: Option<String>,
     pub(crate) validators: Validators,
+    /// The server that `validators` came from.
+    pub(crate) validated_host: Option<String>,
+    pub(crate) part: Option<Part>,
+}
+
+/// Everything needed to add a download.
+#[derive(Debug, Default)]
+pub(crate) struct NewDownload {
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub directory: PathBuf,
+    pub file_name: Option<String>,
+    pub connections: Option<u32>,
+    pub speed_limit: Option<u64>,
+    pub mirrors: Vec<String>,
+    pub checksum: Option<Checksum>,
+    pub sequential: bool,
+    pub part: Option<Part>,
+    pub validators: Validators,
+    pub validated_host: Option<String>,
+}
+
+/// What earlier downloads taught us about a server.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct KnownHost {
+    /// The best number of connections.
+    pub connections: Option<u32>,
+    /// Refuses downloads that use several network interfaces.
+    pub single_interface: bool,
 }
 
 impl Download {
     /// Where the finished file is or will be.
     pub fn path(&self) -> Option<PathBuf> {
         Some(self.directory.join(self.file_name.as_ref()?))
+    }
+
+    /// Whether the server's file is still the one this download began with.
+    pub(crate) fn is_unchanged(&self, remote: &RemoteFile) -> bool {
+        let host = remote.url.host_str();
+        let same_host = self.validated_host.is_none() || self.validated_host.as_deref() == host;
+        // For a file in an archive, `total` is not the size of what the server has.
+        let same_size = self.part.is_some() || self.total.is_none() || self.total == remote.total;
+        if !same_size {
+            return false;
+        }
+        if same_host {
+            return self.validators.compatible(&remote.validators);
+        }
+        let expected = (remote.total, &self.validators);
+        check_same_file(expected, remote, self.checksum.is_some()).is_ok()
     }
 
     pub(crate) fn temp_path(&self) -> Option<PathBuf> {
@@ -188,35 +256,36 @@ impl Store {
         result.await.map_err(|_| closed())?
     }
 
-    pub async fn add(
-        &self,
-        url: String,
-        headers: Vec<(String, String)>,
-        directory: PathBuf,
-        file_name: Option<String>,
-        connections: Option<u32>,
-        speed_limit: Option<u64>,
-    ) -> Result<DownloadId> {
-        let directory = directory.into_os_string().into_string().map_err(|_| {
+    pub async fn add(&self, new: NewDownload) -> Result<DownloadId> {
+        let directory = new.directory.into_os_string().into_string().map_err(|_| {
             Error::new(ErrorKind::InvalidInput, "the folder name is not valid text")
         })?;
-        let headers = serde_json::to_string(&headers)
-            .map_err(|e| Error::new(ErrorKind::InvalidInput, e.to_string()))?;
+        let headers = to_json(&new.headers)?;
+        let mirrors = to_json(&new.mirrors)?;
+        let part = new.part.as_ref().map(to_json).transpose()?;
         self.run(move |db| {
             db.execute(
                 "INSERT INTO downloads
                     (url, headers, directory, file_name, state, connections, speed_limit,
-                     created_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                     created_at, mirrors, checksum, sequential, part, etag, last_modified,
+                     validated_host)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 params![
-                    url,
+                    new.url,
                     headers,
                     directory,
-                    file_name,
+                    new.file_name,
                     State::Queued.as_str(),
-                    connections.unwrap_or(0),
-                    speed_limit.map(|n| n as i64),
-                    now()
+                    new.connections.unwrap_or(0),
+                    new.speed_limit.map(|n| n as i64),
+                    now(),
+                    mirrors,
+                    new.checksum.map(|c| c.to_string()),
+                    new.sequential,
+                    part,
+                    new.validators.etag,
+                    new.validators.last_modified,
+                    new.validated_host,
                 ],
             )?;
             Ok(db.last_insert_rowid())
@@ -279,7 +348,7 @@ impl Store {
             let transaction = db.transaction()?;
             transaction.execute(
                 "UPDATE downloads SET file_name = ?, temp_name = ?, total = ?, resumable = ?,
-                    etag = ?, last_modified = ? WHERE id = ?",
+                    etag = ?, last_modified = ?, validated_host = ? WHERE id = ?",
                 params![
                     d.file_name,
                     d.temp_name,
@@ -287,6 +356,7 @@ impl Store {
                     d.resumable,
                     d.validators.etag,
                     d.validators.last_modified,
+                    d.validated_host,
                     d.id
                 ],
             )?;
@@ -322,10 +392,33 @@ impl Store {
     }
 
     pub async fn set_speed_limit(&self, id: DownloadId, limit: Option<u64>) -> Result<()> {
+        self.set_column(id, "speed_limit", limit.map(|n| n as i64))
+            .await
+    }
+
+    pub async fn set_mirrors(&self, id: DownloadId, mirrors: &[String]) -> Result<()> {
+        self.set_column(id, "mirrors", to_json(&mirrors)?).await
+    }
+
+    pub async fn set_checksum(&self, id: DownloadId, checksum: Option<Checksum>) -> Result<()> {
+        self.set_column(id, "checksum", checksum.map(|c| c.to_string()))
+            .await
+    }
+
+    pub async fn set_sequential(&self, id: DownloadId, sequential: bool) -> Result<()> {
+        self.set_column(id, "sequential", sequential).await
+    }
+
+    async fn set_column(
+        &self,
+        id: DownloadId,
+        column: &'static str,
+        value: impl rusqlite::ToSql + Send + 'static,
+    ) -> Result<()> {
         self.run(move |db| {
             let changed = db.execute(
-                "UPDATE downloads SET speed_limit = ? WHERE id = ?",
-                params![limit.map(|n| n as i64), id],
+                &format!("UPDATE downloads SET {column} = ? WHERE id = ?"),
+                params![value, id],
             )?;
             if changed == 0 {
                 return Err(not_found(id));
@@ -335,28 +428,101 @@ impl Store {
         .await
     }
 
-    /// The best number of connections found earlier, unless that is too long ago.
-    pub async fn known_host(&self, host: &str) -> Result<Option<u32>> {
-        let host = host.to_owned();
+    /// Gives a download a new address for the same file.
+    pub async fn set_address(
+        &self,
+        id: DownloadId,
+        url: String,
+        headers: &[(String, String)],
+        validators: Validators,
+        host: String,
+    ) -> Result<()> {
+        let headers = to_json(&headers)?;
         self.run(move |db| {
-            Ok(db
-                .query_row(
-                    "SELECT connections FROM hosts WHERE host = ? AND updated_at > ?",
-                    params![host, now() - HOST_MEMORY_SECONDS],
-                    |row| row.get(0),
-                )
-                .optional()?)
+            db.execute(
+                "UPDATE downloads SET url = ?, headers = ?, etag = ?, last_modified = ?,
+                    validated_host = ? WHERE id = ?",
+                params![
+                    url,
+                    headers,
+                    validators.etag,
+                    validators.last_modified,
+                    host,
+                    id
+                ],
+            )?;
+            Ok(())
         })
         .await
     }
 
-    pub async fn remember_host(&self, host: &str, connections: u32) -> Result<()> {
+    /// Bytes per interface for the given day and for its whole month.
+    pub async fn traffic(&self, today: Date) -> Result<Vec<(String, u64, u64)>> {
+        self.run(move |db| {
+            let day = day_number(today);
+            let mut statement = db.prepare(
+                "SELECT interface, SUM(CASE WHEN day = ?1 THEN bytes ELSE 0 END), SUM(bytes)
+                 FROM traffic WHERE day / 100 = ?1 / 100 GROUP BY interface",
+            )?;
+            let rows = statement.query_map([day], |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get::<_, i64>(1)? as u64,
+                    row.get::<_, i64>(2)? as u64,
+                ))
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+        .await
+    }
+
+    pub async fn add_traffic(&self, day: Date, bytes: Vec<(String, u64)>) -> Result<()> {
+        self.run(move |db| {
+            let transaction = db.transaction()?;
+            for (interface, bytes) in bytes {
+                transaction.execute(
+                    "INSERT INTO traffic (interface, day, bytes) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (interface, day) DO UPDATE SET bytes = bytes + ?3",
+                    params![interface, day_number(day), bytes as i64],
+                )?;
+            }
+            Ok(transaction.commit()?)
+        })
+        .await
+    }
+
+    /// What was learned about a server, unless that is too long ago.
+    pub async fn known_host(&self, host: &str) -> Result<KnownHost> {
+        let host = host.to_owned();
+        self.run(move |db| {
+            Ok(db
+                .query_row(
+                    "SELECT connections, single_interface FROM hosts
+                     WHERE host = ? AND updated_at > ?",
+                    params![host, now() - HOST_MEMORY_SECONDS],
+                    |row| {
+                        Ok(KnownHost {
+                            connections: Some(row.get(0)?).filter(|&n| n > 0),
+                            single_interface: row.get(1)?,
+                        })
+                    },
+                )
+                .optional()?
+                .unwrap_or_default())
+        })
+        .await
+    }
+
+    /// Remembers what is known about a server; `connections: None` keeps the old number.
+    pub async fn remember_host(&self, host: &str, known: KnownHost) -> Result<()> {
         let host = host.to_owned();
         self.run(move |db| {
             db.execute(
-                "INSERT INTO hosts (host, connections, updated_at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT (host) DO UPDATE SET connections = ?2, updated_at = ?3",
-                params![host, connections, now()],
+                "INSERT INTO hosts (host, connections, single_interface, updated_at)
+                 VALUES (?1, COALESCE(?2, 0), ?3, ?4)
+                 ON CONFLICT (host) DO UPDATE SET connections = COALESCE(?2, connections),
+                    single_interface = ?3, updated_at = ?4",
+                params![host, known.connections, known.single_interface, now()],
             )?;
             Ok(())
         })
@@ -401,6 +567,14 @@ impl Store {
         })
         .await
     }
+}
+
+fn to_json<T: Serialize>(value: &T) -> Result<String> {
+    serde_json::to_string(value).map_err(|e| Error::new(ErrorKind::InvalidInput, e.to_string()))
+}
+
+fn day_number(date: Date) -> i64 {
+    i64::from(date.year) * 10_000 + i64::from(date.month) * 100 + i64::from(date.day)
 }
 
 fn closed() -> Error {
@@ -485,7 +659,8 @@ fn select(rest: &str) -> String {
         "SELECT d.id, d.url, d.headers, d.directory, d.file_name, d.temp_name, d.state,
             d.error_kind, d.error_message, d.total, d.resumable, d.etag, d.last_modified,
             d.connections, d.speed_limit, d.created_at, d.completed_at,
-            (SELECT COALESCE(SUM(written - start), 0) FROM segments WHERE download_id = d.id)
+            (SELECT COALESCE(SUM(written - start), 0) FROM segments WHERE download_id = d.id),
+            d.mirrors, d.checksum, d.sequential, d.part, d.validated_host
          FROM downloads d {rest}"
     )
 }
@@ -498,6 +673,9 @@ fn read_download(row: &Row<'_>) -> rusqlite::Result<Download> {
     let state: String = row.get(6)?;
     let error_kind: Option<String> = row.get(7)?;
     let error_message: Option<String> = row.get(8)?;
+    let mirrors: String = row.get(18)?;
+    let checksum: Option<String> = row.get(19)?;
+    let part: Option<String> = row.get(21)?;
     Ok(Download {
         id: row.get(0)?,
         url: row.get(1)?,
@@ -524,6 +702,17 @@ fn read_download(row: &Row<'_>) -> rusqlite::Result<Download> {
         created_at: row.get(15)?,
         completed_at: row.get(16)?,
         downloaded: row.get::<_, i64>(17)? as u64,
+        mirrors: serde_json::from_str(&mirrors).map_err(|_| invalid(18, "bad mirrors"))?,
+        checksum: checksum
+            .map(|text| text.parse())
+            .transpose()
+            .map_err(|_| invalid(19, "bad checksum"))?,
+        sequential: row.get(20)?,
+        part: part
+            .map(|text| serde_json::from_str(&text))
+            .transpose()
+            .map_err(|_| invalid(21, "bad archive part"))?,
+        validated_host: row.get(22)?,
     })
 }
 
@@ -532,16 +721,23 @@ mod tests {
     use super::*;
 
     async fn add(store: &Store) -> DownloadId {
-        let headers = vec![("Referer".to_owned(), "http://r/".to_owned())];
         store
-            .add(
-                "http://h/a".into(),
-                headers,
-                "C:\\dl".into(),
-                None,
-                None,
-                None,
-            )
+            .add(NewDownload {
+                url: "http://h/a".into(),
+                headers: vec![("Referer".to_owned(), "http://r/".to_owned())],
+                directory: "C:\\dl".into(),
+                mirrors: vec!["http://m/a".into()],
+                checksum: Some("ab".repeat(32).parse().unwrap()),
+                sequential: true,
+                part: Some(Part {
+                    offset: 5,
+                    length: 10,
+                    size: 20,
+                    deflated: true,
+                    crc32: u32::MAX,
+                }),
+                ..NewDownload::default()
+            })
             .await
             .unwrap()
     }
@@ -555,6 +751,9 @@ mod tests {
         let mut download = store.get(id).await.unwrap();
         assert_eq!(download.state, State::Queued);
         assert_eq!(download.headers.len(), 1);
+        assert_eq!(download.mirrors, ["http://m/a"]);
+        assert!(download.checksum.is_some() && download.sequential);
+        assert_eq!(download.part.as_ref().unwrap().crc32, u32::MAX);
 
         download.file_name = Some("سلام.zip".into());
         download.total = Some(100);
@@ -624,11 +823,23 @@ mod tests {
     async fn best_connection_counts_are_remembered_per_host() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("t.db")).await.unwrap();
-        assert_eq!(store.known_host("a").await.unwrap(), None);
-        store.remember_host("a", 12).await.unwrap();
-        store.remember_host("a", 6).await.unwrap();
-        assert_eq!(store.known_host("a").await.unwrap(), Some(6));
-        assert_eq!(store.known_host("b").await.unwrap(), None);
+        let known = |connections, single_interface| KnownHost {
+            connections,
+            single_interface,
+        };
+        assert_eq!(store.known_host("a").await.unwrap(), KnownHost::default());
+        store
+            .remember_host("a", known(Some(12), false))
+            .await
+            .unwrap();
+        store
+            .remember_host("a", known(Some(6), false))
+            .await
+            .unwrap();
+        store.remember_host("a", known(None, true)).await.unwrap();
+        assert_eq!(store.known_host("a").await.unwrap(), known(Some(6), true));
+        store.remember_host("b", known(None, true)).await.unwrap();
+        assert_eq!(store.known_host("b").await.unwrap(), known(None, true));
     }
 
     #[tokio::test]

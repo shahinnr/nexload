@@ -173,6 +173,66 @@ impl SegmentMap {
         Some(self.assign(victim + 1))
     }
 
+    /// Finds work so that the file fills up from the beginning, in steps of `block`.
+    ///
+    /// The last `tail` bytes are fetched right after the first block, for formats that
+    /// keep their index there.
+    pub fn lease_in_order(&mut self, block: u64, tail: u64, min_split: u64) -> Option<Lease> {
+        let total = self.segments.last().map_or(0, |s| s.end);
+        let open = |s: &Segment| s.leases.is_empty() && s.written < s.end;
+        let Some(first) = self.segments.iter().position(open) else {
+            // Everything is being worked on, so share what is left of it.
+            return self.lease(min_split);
+        };
+        let tail_start = total.saturating_sub(tail);
+        let head_is_taken =
+            self.segments[0].written == self.segments[0].end || !self.segments[0].leases.is_empty();
+        if tail > 0 && head_is_taken {
+            let late = |s: &Segment| open(s) && s.end > tail_start;
+            if let Some(index) = self.segments.iter().position(late) {
+                let start = self.segments[index].written;
+                if start < tail_start {
+                    self.split_free(index, tail_start);
+                    return Some(self.assign(index + 1));
+                }
+                return Some(self.assign(index));
+            }
+        }
+        let cut = self.segments[first].written.saturating_add(block.max(1));
+        if cut < self.segments[first].end {
+            self.split_free(first, cut);
+        }
+        Some(self.assign(first))
+    }
+
+    /// Divides a segment nobody works on at `middle`, which must lie in its open part.
+    fn split_free(&mut self, index: usize, middle: u64) {
+        let segment = &mut self.segments[index];
+        debug_assert!(segment.leases.is_empty());
+        debug_assert!(segment.written < middle && middle < segment.end);
+        let end = std::mem::replace(&mut segment.end, middle);
+        let id = self.next_id;
+        self.next_id += 1;
+        self.segments.insert(
+            index + 1,
+            Segment {
+                id,
+                start: middle,
+                written: middle,
+                end,
+                leases: Vec::new(),
+            },
+        );
+    }
+
+    /// Whether `start..end` is completely in the file.
+    pub fn is_written(&self, start: u64, end: u64) -> bool {
+        self.segments
+            .iter()
+            .filter(|s| s.start < end && s.end > start)
+            .all(|s| s.written >= s.end.min(end))
+    }
+
     fn assign(&mut self, index: usize) -> Lease {
         let segment = &mut self.segments[index];
         self.next_lease += 1;
@@ -276,6 +336,32 @@ mod tests {
     use proptest::prelude::*;
 
     const MIN: u64 = 1;
+
+    #[test]
+    fn in_order_the_beginning_comes_first_and_the_index_second() {
+        let mut map = SegmentMap::new(100, 1, MIN);
+        let ranges: Vec<_> = (0..5)
+            .map(|_| map.lease_in_order(10, 20, MIN).unwrap())
+            .map(|l| (l.start, l.end()))
+            .collect();
+        assert_eq!(ranges, [(0, 10), (80, 100), (10, 20), (20, 30), (30, 40)]);
+        assert_covers(&map, 100);
+
+        let mut map = SegmentMap::new(100, 4, MIN);
+        let first = map.lease_in_order(40, 0, MIN).unwrap();
+        assert_eq!((first.start, first.end()), (0, 25));
+        map.written(first.segment, 0, 25);
+        assert!(map.is_written(0, 25) && map.is_written(5, 10));
+        assert!(!map.is_written(0, 26) && !map.is_written(30, 31));
+    }
+
+    #[test]
+    fn in_order_shares_the_rest_when_nothing_is_open() {
+        let mut map = SegmentMap::new(100, 1, MIN);
+        let a = map.lease_in_order(200, 0, MIN).unwrap();
+        let b = map.lease_in_order(200, 0, MIN).unwrap();
+        assert_eq!((a.start, a.end(), b.start, b.end()), (0, 50, 50, 100));
+    }
 
     fn assert_covers(map: &SegmentMap, total: u64) {
         let mut expected = 0;

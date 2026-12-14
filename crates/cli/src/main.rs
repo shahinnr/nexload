@@ -9,12 +9,13 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::{self, error::RecvError};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use vela_engine::{
-    APP_NAME, AddDownload, Download, DownloadId, Engine, EngineConfig, Event, Progress, Proxy,
-    ProxySetting, SegmentProgress, State,
+    APP_NAME, AddDownload, Checksum, DNS_PROVIDERS, DnsSetting, Download, DownloadId, Engine,
+    EngineConfig, Event, NetworkSettings, Progress, Proxy, ProxySetting, SegmentProgress, State,
+    parse_metalink,
 };
 
 #[derive(Parser)]
@@ -26,6 +27,15 @@ struct Cli {
     /// "system", "direct", "http://host:port" or "socks5://host:port".
     #[arg(long, global = true, default_value = "system")]
     proxy: String,
+    /// "system", "cloudflare", "google", "quad9" or the URL of a DNS-over-HTTPS service.
+    #[arg(long, global = true, default_value = "system")]
+    dns: String,
+    /// Use all internet connections of this computer at once.
+    #[arg(long, global = true)]
+    bond: bool,
+    /// Slow down while other programs use the network.
+    #[arg(long, global = true)]
+    smart: bool,
     #[command(subcommand)]
     command: Command,
 }
@@ -50,12 +60,42 @@ enum Command {
         /// Extra request header, as "Name: value". Can be repeated.
         #[arg(short = 'H', long = "header")]
         headers: Vec<String>,
+        /// Another address of the same file. Can be repeated.
+        #[arg(short, long = "mirror")]
+        mirrors: Vec<String>,
+        /// Expected checksum, such as "sha256:...". The type can be left out.
+        #[arg(long)]
+        checksum: Option<Checksum>,
+        /// Fetch the beginning first, to play videos while downloading.
+        #[arg(short, long)]
+        sequential: bool,
     },
+    /// Download everything listed in a Metalink file.
+    Metalink {
+        file: PathBuf,
+        #[arg(short, long, default_value = ".")]
+        output: PathBuf,
+    },
+    /// List the files in a remote ZIP archive, or download some of them.
+    Zip {
+        url: String,
+        /// Full names inside the archive. Only lists if none are given.
+        names: Vec<String>,
+        #[arg(short, long, default_value = ".")]
+        output: PathBuf,
+    },
+    /// Show the network interfaces that downloads can use.
+    Interfaces,
+    /// Give a download whose link expired a new address and continue it.
+    Refresh { id: DownloadId, url: String },
     /// Compare connection strategies on simulated servers. Takes several minutes.
     Bench {
         /// Folder for temporary files.
         #[arg(default_value = ".")]
         directory: PathBuf,
+        /// Only run scenarios whose name contains this text.
+        #[arg(long, default_value = "")]
+        filter: String,
     },
     /// Show what the server says about a file.
     Probe { url: String },
@@ -102,11 +142,24 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         "direct" => ProxySetting::Direct,
         address => ProxySetting::Manual(Proxy::parse(address)?),
     };
-    if let Command::Bench { directory } = &cli.command {
-        bench::run(directory).await?;
+    let provider = DNS_PROVIDERS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(&cli.dns));
+    config.dns = match (cli.dns.as_str(), provider) {
+        ("system", _) => DnsSetting::System,
+        (_, Some((_, url))) => DnsSetting::Https((*url).to_owned()),
+        (url, None) => DnsSetting::Https(url.to_owned()),
+    };
+    if let Command::Bench { directory, filter } = &cli.command {
+        bench::run(directory, filter).await?;
         return Ok(ExitCode::SUCCESS);
     }
     let engine = Engine::open(config).await?;
+    engine.set_smart_mode(cli.smart);
+    engine.set_network(NetworkSettings {
+        bonding: cli.bond,
+        ..NetworkSettings::default()
+    });
 
     match cli.command {
         Command::Bench { .. } => unreachable!("handled above"),
@@ -117,6 +170,9 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             connections,
             speed_limit,
             headers,
+            mirrors,
+            checksum,
+            sequential,
         } => {
             let headers = headers
                 .iter()
@@ -135,9 +191,68 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                     connections,
                     speed_limit,
                     headers,
+                    mirrors,
+                    checksum,
+                    sequential,
                 })
                 .await?;
             follow(&engine, id, Action::Start).await
+        }
+        Command::Metalink { file, output } => {
+            let text = std::fs::read_to_string(&file)
+                .with_context(|| format!("cannot read {}", file.display()))?;
+            let mut ids = Vec::new();
+            for mut file in parse_metalink(&text)? {
+                let request = AddDownload {
+                    url: file.urls.remove(0),
+                    directory: output.clone(),
+                    file_name: Some(file.name).filter(|n| !n.is_empty()),
+                    mirrors: file.urls,
+                    checksum: file.checksum,
+                    ..AddDownload::default()
+                };
+                ids.push(engine.add(request).await?);
+            }
+            follow_all(&engine, &ids).await
+        }
+        Command::Zip { url, names, output } if !names.is_empty() => {
+            let request = AddDownload {
+                url,
+                directory: output,
+                ..AddDownload::default()
+            };
+            let ids = engine.add_from_zip(request, &names).await?;
+            follow_all(&engine, &ids).await
+        }
+        Command::Zip { url, .. } => {
+            for entry in engine.zip_entries(&url, &[]).await? {
+                let note = match (entry.is_folder, entry.is_supported()) {
+                    (true, _) => "  (folder)",
+                    (_, false) => "  (cannot be unpacked on its own)",
+                    _ => "",
+                };
+                println!("{:>10}  {}{note}", size(entry.size), entry.name);
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Interfaces => {
+            for status in engine.interfaces() {
+                let i = status.interface;
+                println!(
+                    "{:<20} {:?}{}  {}  {} this month",
+                    i.name,
+                    i.kind,
+                    if i.metered { ", metered" } else { "" },
+                    i.ipv4.map(|a| a.to_string()).unwrap_or_default(),
+                    size(status.used.month)
+                );
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Refresh { id, url } => {
+            let events = engine.subscribe();
+            engine.refresh_link(id, &url, Vec::new()).await?;
+            watch(&engine, id, events).await
         }
         Command::Probe { url } => {
             let info = engine.probe(&url, &[]).await?;
@@ -196,14 +311,35 @@ enum Action {
     Restart,
 }
 
+/// Runs several downloads one after the other.
+async fn follow_all(engine: &Engine, ids: &[DownloadId]) -> Result<ExitCode> {
+    let mut code = ExitCode::SUCCESS;
+    for &id in ids {
+        code = follow(engine, id, Action::Start).await?;
+        if engine.get(id).await?.state != State::Completed {
+            break;
+        }
+    }
+    Ok(code)
+}
+
 /// Runs one download and shows its progress until it ends.
 async fn follow(engine: &Engine, id: DownloadId, action: Action) -> Result<ExitCode> {
-    let mut events = engine.subscribe();
-    let started = Instant::now();
+    let events = engine.subscribe();
     match action {
         Action::Start => engine.start(id).await?,
         Action::Restart => engine.restart(id).await?,
     }
+    watch(engine, id, events).await
+}
+
+/// Shows the progress of an active download until it ends.
+async fn watch(
+    engine: &Engine,
+    id: DownloadId,
+    mut events: broadcast::Receiver<Event>,
+) -> Result<ExitCode> {
+    let started = Instant::now();
     let mut screen = Screen::new();
     let mut first = None;
     let state = loop {
@@ -239,6 +375,13 @@ async fn follow(engine: &Engine, id: DownloadId, action: Action) -> Result<ExitC
             Ok(Event::Restarted { .. }) => {
                 screen.message("earlier progress is unusable, starting over");
             }
+            Ok(Event::SourceDropped { url, error, .. }) => {
+                screen.message(&format!("not using {url}: {error}"));
+            }
+            Ok(Event::InterfaceDropped {
+                interface, error, ..
+            }) => screen.message(&format!("not using {interface}: {error}")),
+            Ok(Event::Verifying { .. }) => screen.message("verifying..."),
             // `restart` passes through other states before the download is active.
             Ok(Event::StateChanged { state, .. })
                 if matches!(state, State::Completed | State::Failed | State::Paused) =>
@@ -268,6 +411,9 @@ async fn follow(engine: &Engine, id: DownloadId, action: Action) -> Result<ExitC
             bail!("{error} [{}]", error.kind.as_str())
         }
         _ => {
+            if let Some(reason) = &download.error {
+                println!("{reason}");
+            }
             println!(
                 "paused at {}; continue with: vela-cli resume {id}",
                 size(download.downloaded)

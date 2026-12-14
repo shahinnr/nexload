@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, PoisonError, Weak};
 use std::time::Duration;
 
 use rustls::pki_types::CertificateDer;
@@ -9,15 +9,26 @@ use tokio::sync::{Mutex, MutexGuard, broadcast, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::coordinator::LiveSettings;
-use crate::http::{HttpClient, Validators, parse_headers, parse_url};
+use crate::dns::{CachedResolver, DnsSetting, HttpsResolver, Resolve, SystemResolver};
+use crate::http::{HttpClient, Route, Validators, parse_headers, parse_url};
 use crate::job::{Job, Outcome};
 use crate::limits::{ConnectionBudget, SpeedLimiter};
+use crate::network::Network;
 use crate::platform::Platform;
 use crate::proxy::ProxySetting;
-use crate::store::Store;
+use crate::smart::SmartLimiter;
+use crate::source::Source;
+use crate::store::{NewDownload, Store};
+use crate::zip::{self, Located, Part, ZipEntry};
 use crate::{
-    APP_NAME, Download, DownloadId, Error, ErrorKind, Event, Result, RetryPolicy, State, filename,
+    APP_NAME, Checksum, Download, DownloadId, Error, ErrorKind, Event, InterfaceStatus,
+    NetworkSettings, Result, RetryPolicy, State, filename,
 };
+
+/// How often the list of network interfaces is updated, in seconds.
+const NETWORK_REFRESH: u64 = 5;
+/// How often traffic counts are saved, in seconds.
+const TRAFFIC_SAVE: u64 = 10;
 
 /// Most connections that can be allowed per host.
 pub const MAX_CONNECTIONS: u32 = 32;
@@ -49,6 +60,7 @@ pub struct EngineConfig {
     pub read_timeout: Duration,
     pub retry: RetryPolicy,
     pub proxy: ProxySetting,
+    pub dns: DnsSetting,
     pub user_agent: String,
     /// Certificates to trust in addition to those of the operating system.
     pub extra_roots: Vec<CertificateDer<'static>>,
@@ -77,6 +89,7 @@ impl EngineConfig {
             read_timeout: Duration::from_secs(30),
             retry: RetryPolicy::default(),
             proxy: ProxySetting::default(),
+            dns: DnsSetting::default(),
             user_agent: format!("{APP_NAME}/{}", env!("CARGO_PKG_VERSION")),
             extra_roots: Vec::new(),
         }
@@ -97,6 +110,12 @@ pub struct AddDownload {
     ///
     /// Cookies and authorization are kept in memory only, not in the database.
     pub headers: Vec<(String, String)>,
+    /// More addresses of the same file. They do not get to see private headers.
+    pub mirrors: Vec<String>,
+    /// Verified when the download is complete.
+    pub checksum: Option<Checksum>,
+    /// Fetch the beginning first, so that videos can be watched while downloading.
+    pub sequential: bool,
 }
 
 /// What the server says about a file, before downloading it.
@@ -123,13 +142,24 @@ struct Inner {
     config: Arc<EngineConfig>,
     store: Store,
     http: Arc<HttpClient>,
+    network: Arc<Network>,
     events: broadcast::Sender<Event>,
     budget: Arc<ConnectionBudget>,
     speed_limit: Arc<SpeedLimiter>,
+    /// Present while smart mode is on.
+    smart: std::sync::Mutex<Option<Smart>>,
+    smart_limit: Arc<SpeedLimiter>,
     /// Active downloads. Holding this lock prevents any download from starting or ending.
     running: Mutex<HashMap<DownloadId, Running>>,
     secrets: Mutex<HashMap<DownloadId, Vec<(String, String)>>>,
     closing: AtomicBool,
+}
+
+#[derive(Debug, Default)]
+struct Smart {
+    limiter: SmartLimiter,
+    /// Bytes received by us and by the whole computer at the last look.
+    before: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Clone)]
@@ -161,28 +191,39 @@ impl Engine {
         check_connections(config.connections)?;
         check_connections(Some(config.start_connections))?;
         check_connections(Some(config.max_per_host))?;
-        let http = HttpClient::new(
-            config.proxy.clone(),
-            config.platform.clone(),
-            &config.user_agent,
-            config.connect_timeout,
-            config.read_timeout,
-            config.extra_roots.clone(),
-        )?;
         let store = Store::open(&config.database).await?;
-        Ok(Self {
-            inner: Arc::new(Inner {
-                budget: ConnectionBudget::new(config.max_total.max(1), config.max_per_host),
-                speed_limit: SpeedLimiter::new(config.speed_limit),
-                config: Arc::new(config),
-                store,
-                http: Arc::new(http),
-                events: broadcast::channel(1024).0,
-                running: Mutex::default(),
-                secrets: Mutex::default(),
-                closing: AtomicBool::new(false),
-            }),
-        })
+        let network = Arc::new(Network::new(config.platform.clone(), &store).await?);
+        let client = |resolver: Arc<dyn Resolve>| {
+            let resolver = Arc::new(CachedResolver::new(resolver));
+            HttpClient::new(&config, resolver, network.clone())
+        };
+        let resolver: Arc<dyn Resolve> = match &config.dns {
+            DnsSetting::System => Arc::new(SystemResolver),
+            DnsSetting::Custom(resolver) => resolver.clone(),
+            // The service itself has to be found first. With an IP address in its URL, as
+            // in our list, that involves no other DNS.
+            DnsSetting::Https(service) => Arc::new(HttpsResolver::new(
+                client(Arc::new(SystemResolver))?,
+                service,
+            )?),
+        };
+        let http = client(resolver)?;
+        let inner = Arc::new(Inner {
+            budget: ConnectionBudget::new(config.max_total.max(1), config.max_per_host),
+            speed_limit: SpeedLimiter::new(config.speed_limit),
+            smart: std::sync::Mutex::default(),
+            smart_limit: SpeedLimiter::new(None),
+            config: Arc::new(config),
+            store,
+            http: Arc::new(http),
+            network,
+            events: broadcast::channel(1024).0,
+            running: Mutex::default(),
+            secrets: Mutex::default(),
+            closing: AtomicBool::new(false),
+        });
+        tokio::spawn(keep_house(Arc::downgrade(&inner)));
+        Ok(Self { inner })
     }
 
     /// Events from now on. A slow receiver misses old events instead of blocking.
@@ -194,7 +235,8 @@ impl Engine {
     pub async fn probe(&self, url: &str, headers: &[(String, String)]) -> Result<FileInfo> {
         let url = parse_url(url)?;
         let headers = parse_headers(headers)?;
-        let file = self.inner.http.probe(&url, &headers).await?.file;
+        let route = self.route()?;
+        let file = self.inner.http.probe(&url, &headers, &route).await?.file;
         Ok(FileInfo {
             file_name: filename::choose(
                 file.disposition.as_deref(),
@@ -208,10 +250,115 @@ impl Engine {
         })
     }
 
+    /// For requests outside of a download: obeys the rules for network interfaces.
+    fn route(&self) -> Result<Route> {
+        Ok(Route {
+            interface: self.inner.network.selection()?.first(),
+            ..Route::default()
+        })
+    }
+
+    /// Lists the files in a ZIP archive, reading only its directory from the server.
+    pub async fn zip_entries(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Result<Vec<ZipEntry>> {
+        Ok(self.read_zip(url, headers).await?.1)
+    }
+
+    async fn read_zip(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Result<(Source, Vec<ZipEntry>)> {
+        let url = parse_url(url)?;
+        let headers = parse_headers(headers)?;
+        let route = self.route()?;
+        let file = self.inner.http.probe(&url, &headers, &route).await?.file;
+        let Some(total) = file.total.filter(|_| file.ranges) else {
+            return Err(Error::new(
+                ErrorKind::InvalidArchive,
+                "the server cannot deliver parts of the archive; download it completely",
+            ));
+        };
+        let source = Source::new(self.inner.http.clone(), url, headers, &file, 0);
+        let begin = total.saturating_sub(zip::TAIL);
+        let tail = source.read(begin, total, &route).await?;
+        let directory = match zip::find_directory(&tail, total)? {
+            Located::Directory(directory) => directory,
+            Located::Zip64At(offset) => {
+                let record = source.read(offset, offset + 56, &route).await?;
+                zip::read_zip64(&record, total)?
+            }
+        };
+        let end = directory.offset + directory.length;
+        let entries = if directory.offset >= begin {
+            let from = (directory.offset - begin) as usize;
+            zip::read_directory(&tail[from..(end - begin) as usize])?
+        } else {
+            zip::read_directory(&source.read(directory.offset, end, &route).await?)?
+        };
+        Ok((source, entries))
+    }
+
+    /// Adds one download for each of the named files in a ZIP archive, without fetching
+    /// the rest of it. Folders inside the archive are kept. Nothing is started yet.
+    ///
+    /// `request.file_name` and `request.checksum` do not apply.
+    pub async fn add_from_zip(
+        &self,
+        request: AddDownload,
+        names: &[String],
+    ) -> Result<Vec<DownloadId>> {
+        let (source, entries) = self.read_zip(&request.url, &request.headers).await?;
+        // Check everything first, so that a bad name does not leave half of them behind.
+        let mut chosen = Vec::new();
+        for name in names {
+            let entry = entries.iter().find(|e| e.name == *name).ok_or_else(|| {
+                Error::new(
+                    ErrorKind::NotFound,
+                    format!("the archive has no file {name:?}"),
+                )
+            })?;
+            if entry.is_folder {
+                continue;
+            }
+            let path = entry.safe_path().ok_or_else(|| {
+                Error::new(ErrorKind::InvalidArchive, format!("unusable name {name:?}"))
+            })?;
+            chosen.push((path, Part::new(entry)?));
+        }
+        let mut ids = Vec::new();
+        for (path, part) in chosen {
+            let folder = path.parent().map(|p| request.directory.join(p));
+            let file_name = path.file_name().and_then(|n| n.to_str()).map(str::to_owned);
+            let request = AddDownload {
+                directory: folder.unwrap_or_else(|| request.directory.clone()),
+                file_name,
+                checksum: None,
+                ..request.clone()
+            };
+            ids.push(self.add_part(request, Some((part, &source))).await?);
+        }
+        Ok(ids)
+    }
+
     /// Adds a download without starting it.
     pub async fn add(&self, request: AddDownload) -> Result<DownloadId> {
+        self.add_part(request, None).await
+    }
+
+    async fn add_part(
+        &self,
+        request: AddDownload,
+        part: Option<(Part, &Source)>,
+    ) -> Result<DownloadId> {
         let inner = &self.inner;
         let url = parse_url(&request.url)?;
+        for mirror in &request.mirrors {
+            parse_url(mirror)?;
+        }
         parse_headers(&request.headers)?;
         let connections = check_connections(request.connections.or(inner.config.connections))?;
         let directory = std::path::absolute(&request.directory)
@@ -222,14 +369,23 @@ impl Engine {
             .partition(|(name, _)| is_secret(name));
         let id = inner
             .store
-            .add(
-                url.into(),
-                public,
+            .add(NewDownload {
+                url: url.into(),
+                headers: public,
                 directory,
-                request.file_name.as_deref().map(filename::sanitize),
+                file_name: request.file_name.as_deref().map(filename::sanitize),
                 connections,
-                request.speed_limit,
-            )
+                speed_limit: request.speed_limit,
+                mirrors: request.mirrors,
+                checksum: request.checksum,
+                sequential: request.sequential,
+                validators: part
+                    .as_ref()
+                    .map(|(_, source)| source.validators.clone())
+                    .unwrap_or_default(),
+                validated_host: part.as_ref().map(|(_, source)| source.host().to_owned()),
+                part: part.map(|(part, _)| part),
+            })
             .await?;
         if !secret.is_empty() {
             inner.secrets.lock().await.insert(id, secret);
@@ -283,6 +439,8 @@ impl Engine {
 
         let (settings, live) = watch::channel(LiveSettings {
             connections: record.connections,
+            sequential: record.sequential,
+            mirrors: record.mirrors,
         });
         let speed_limit = SpeedLimiter::new(record.speed_limit);
         let handle = Running {
@@ -296,13 +454,18 @@ impl Engine {
             id,
             store: inner.store.clone(),
             http: inner.http.clone(),
+            network: inner.network.clone(),
             config: inner.config.clone(),
             events: inner.events.clone(),
             headers,
             cancel: handle.cancel,
             settings: live,
             budget: inner.budget.clone(),
-            limiters: vec![speed_limit, inner.speed_limit.clone()],
+            limiters: vec![
+                speed_limit,
+                inner.speed_limit.clone(),
+                inner.smart_limit.clone(),
+            ],
         };
         let inner = inner.clone();
         tokio::spawn(async move {
@@ -317,6 +480,16 @@ impl Engine {
             let (state, error) = match result {
                 Ok(Outcome::Completed) => (State::Completed, None),
                 Ok(Outcome::Paused) => (State::Paused, None),
+                // Nothing went wrong; the user's own rules say to stop here.
+                Err(error)
+                    if matches!(
+                        error.kind,
+                        ErrorKind::DataCapReached | ErrorKind::MeteredConnection
+                    ) =>
+                {
+                    tracing::info!(id, %error, "paused by the network rules");
+                    (State::Paused, Some(error))
+                }
                 Err(error) => {
                     tracing::error!(id, kind = error.kind.as_str(), %error, "download failed");
                     (State::Failed, Some(error))
@@ -377,10 +550,112 @@ impl Engine {
         record.temp_name = None;
         record.total = None;
         record.resumable = None;
-        record.validators = Validators::default();
+        if record.part.is_none() {
+            record.validators = Validators::default();
+            record.validated_host = None;
+        }
         self.inner.store.save_prepared(&record, Vec::new()).await?;
         self.inner.change_state(id, State::Queued, None).await?;
         self.start_locked(&mut running, id).await
+    }
+
+    /// Gives a download whose link expired a new address for the same file, and continues
+    /// it. Fails without changing anything if the new address has a different file.
+    ///
+    /// `headers` replace those given before, as cookies may have changed too.
+    pub async fn refresh_link(
+        &self,
+        id: DownloadId,
+        url: &str,
+        headers: Vec<(String, String)>,
+    ) -> Result<()> {
+        let inner = &self.inner;
+        let url = parse_url(url)?;
+        let all = parse_headers(&headers)?;
+        // Ask before stopping anything, as this can take a while.
+        let remote = inner.http.probe(&url, &all, &self.route()?).await?.file;
+
+        let mut running = self.stop(id).await;
+        let mut record = inner.store.get(id).await?;
+        if record.state == State::Completed {
+            return Err(Error::new(
+                ErrorKind::InvalidState,
+                "the download is already complete",
+            ));
+        }
+        let host = remote.url.host_str().unwrap_or_default().to_owned();
+        if record.validated_host.as_deref() != Some(host.as_str()) {
+            // Links often move between servers, whose ETags need not agree. The user says
+            // it is the same file, so only a different size or date speaks against it.
+            record.validated_host = Some(host.clone());
+            record.validators.etag = None;
+        }
+        if !record.is_unchanged(&remote) {
+            return Err(Error::new(
+                ErrorKind::RemoteChanged,
+                "the new link leads to a different file",
+            ));
+        }
+        let (secret, public): (Vec<_>, Vec<_>) =
+            headers.into_iter().partition(|(name, _)| is_secret(name));
+        let (url, validators) = (url.into(), remote.validators);
+        inner
+            .store
+            .set_address(id, url, &public, validators, host)
+            .await?;
+        inner.secrets.lock().await.insert(id, secret);
+        self.start_locked(&mut running, id).await
+    }
+
+    /// Adds another address of the same file, immediately if the download is active.
+    pub async fn add_mirror(&self, id: DownloadId, url: &str) -> Result<()> {
+        parse_url(url)?;
+        let running = self.inner.running.lock().await;
+        let mut mirrors = self.inner.store.get(id).await?.mirrors;
+        if mirrors.iter().any(|m| m == url) {
+            return Ok(());
+        }
+        mirrors.push(url.to_owned());
+        self.inner.store.set_mirrors(id, &mirrors).await?;
+        if let Some(handle) = running.get(&id) {
+            handle.settings.send_modify(|s| s.mirrors = mirrors);
+        }
+        Ok(())
+    }
+
+    /// Sets the checksum to verify at the end.
+    pub async fn set_checksum(&self, id: DownloadId, checksum: Option<Checksum>) -> Result<()> {
+        self.inner.store.set_checksum(id, checksum).await
+    }
+
+    /// Switches between fetching the beginning first and fetching everything at once.
+    pub async fn set_sequential(&self, id: DownloadId, sequential: bool) -> Result<()> {
+        let running = self.inner.running.lock().await;
+        self.inner.store.set_sequential(id, sequential).await?;
+        if let Some(handle) = running.get(&id) {
+            handle.settings.send_modify(|s| s.sequential = sequential);
+        }
+        Ok(())
+    }
+
+    /// Changes which network interfaces may be used and how much, also for downloads that
+    /// are active.
+    pub fn set_network(&self, settings: NetworkSettings) {
+        self.inner.network.configure(settings);
+    }
+
+    /// The network interfaces and what they were used for. The preferred one is first.
+    pub fn interfaces(&self) -> Vec<InterfaceStatus> {
+        self.inner.network.status()
+    }
+
+    /// Makes downloads slow down while other programs use the network heavily.
+    pub fn set_smart_mode(&self, on: bool) {
+        let mut smart = self.inner.lock_smart();
+        if on != smart.is_some() {
+            *smart = on.then(Smart::default);
+            self.inner.smart_limit.set_rate(None);
+        }
     }
 
     /// Limits the speed of one download in bytes per second, immediately if it is active.
@@ -421,10 +696,69 @@ impl Engine {
         for handle in &handles {
             handle.ended.cancelled().await;
         }
+        if let Err(error) = self.inner.network.save(&self.inner.store).await {
+            tracing::error!(%error, "cannot save the traffic counts");
+        }
+    }
+}
+
+/// Regular background work. Ends together with the engine.
+async fn keep_house(inner: Weak<Inner>) {
+    for second in 1u64.. {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let Some(inner) = inner.upgrade() else {
+            return;
+        };
+        if inner.closing.load(Ordering::SeqCst) {
+            return;
+        }
+        inner.adjust_to_others().await;
+        if second % NETWORK_REFRESH == 0 {
+            let network = inner.network.clone();
+            let refreshed = tokio::task::spawn_blocking(move || network.refresh());
+            if let Err(error) = refreshed.await {
+                tracing::error!(%error, "looking for network interfaces crashed");
+            }
+        }
+        if second % TRAFFIC_SAVE == 0
+            && let Err(error) = inner.network.save(&inner.store).await
+        {
+            tracing::error!(%error, "cannot save the traffic counts");
+        }
     }
 }
 
 impl Inner {
+    fn lock_smart(&self) -> std::sync::MutexGuard<'_, Option<Smart>> {
+        self.smart.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// One step of smart mode, once per second.
+    async fn adjust_to_others(&self) {
+        let idle = self.running.lock().await.is_empty();
+        let mut guard = self.lock_smart();
+        let Some(smart) = guard.as_mut() else {
+            return;
+        };
+        let Some(total) = self.config.platform.received_bytes() else {
+            return;
+        };
+        let ours = self.http.received();
+        if idle {
+            *smart = Smart::default();
+        }
+        let limit = match smart.before {
+            Some((ours_before, total_before)) => smart.limiter.update(
+                ours.saturating_sub(ours_before),
+                // The sum shrinks when an adapter disappears.
+                total.saturating_sub(total_before),
+            ),
+            None => None,
+        };
+        smart.before = Some((ours, total));
+        self.smart_limit.set_rate(limit);
+    }
+
     async fn change_state(&self, id: DownloadId, state: State, error: Option<Error>) -> Result<()> {
         self.store.set_state(id, state, error.clone()).await?;
         tracing::info!(id, state = state.as_str(), "state changed");

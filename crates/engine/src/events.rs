@@ -37,6 +37,23 @@ pub enum Event {
     Restarted {
         id: DownloadId,
     },
+    /// One of several addresses is not used any more.
+    SourceDropped {
+        id: DownloadId,
+        url: String,
+        error: Error,
+    },
+    /// The server does not work over an additional network interface, so this download
+    /// goes on without it.
+    InterfaceDropped {
+        id: DownloadId,
+        interface: String,
+        error: Error,
+    },
+    /// All data has arrived and is being compared with the expected checksum.
+    Verifying {
+        id: DownloadId,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +65,19 @@ pub struct Progress {
     pub connections: usize,
     /// Empty if the server does not support ranges.
     pub segments: Vec<SegmentProgress>,
+    /// Enough of the beginning is there to start playing a video or song.
+    pub playable: bool,
+    /// How the work is shared when several network interfaces are in use.
+    pub interfaces: Vec<InterfaceShare>,
+}
+
+/// What one network interface contributes to a download.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InterfaceShare {
+    pub name: String,
+    pub connections: u32,
+    /// Bytes since the download was started or resumed.
+    pub received: u64,
 }
 
 impl Progress {

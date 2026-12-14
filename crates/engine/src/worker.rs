@@ -6,15 +6,14 @@ use std::time::Duration;
 
 use http_body_util::BodyExt;
 use hyper::body::Body;
-use hyper::header::HeaderMap;
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
-use url::Url;
 
-use crate::http::{Connection, Fetch, HttpClient, Response, Validators, check_response, stalled};
+use crate::http::{Connection, Response, Route, stalled};
 use crate::limits::SpeedLimiter;
 use crate::segment::{Lease, SegmentId};
+use crate::source::Source;
 use crate::writer::Command;
 use crate::{Error, ErrorKind, Result};
 
@@ -27,14 +26,7 @@ const LIMITED_PIECE: usize = 16 * 1024;
 
 /// What all connections of a download have in common.
 pub(crate) struct Transfer {
-    pub http: Arc<HttpClient>,
-    /// The address the user gave.
-    pub source: Url,
-    /// The address after redirects, used for requests.
-    pub url: Url,
-    pub headers: HeaderMap,
     pub total: Option<u64>,
-    pub validators: Validators,
     /// False if the server only delivers whole files.
     pub ranges: bool,
     pub write_buffer: usize,
@@ -68,6 +60,10 @@ pub(crate) enum Ended {
 
 pub(crate) struct Worker {
     pub transfer: Arc<Transfer>,
+    pub source: Arc<Source>,
+    pub route: Route,
+    /// Told about every byte that arrives, to compare the ways it can come.
+    pub counters: Vec<Arc<AtomicU64>>,
     pub slot: usize,
     pub lease: Lease,
     pub connection: Option<Connection>,
@@ -97,7 +93,11 @@ impl Worker {
         };
         // Goes through the writer so that it arrives after our last write. If the writer
         // is gone, the coordinator notices by itself.
-        let _ = self.transfer.commands.send(Command::Forward(done)).await;
+        let _ = self
+            .transfer
+            .commands
+            .send(Command::Forward(Box::new(done)))
+            .await;
     }
 
     async fn download(
@@ -108,23 +108,21 @@ impl Worker {
         let transfer = self.transfer.clone();
         let range = transfer.ranges.then(|| (*position, self.lease.end()));
         let response = match self.whole.take() {
-            Some(response) => response,
+            Some(response) => {
+                self.source.check_whole(&response)?;
+                response
+            }
             None => {
-                let fetch = Fetch {
-                    url: &transfer.url,
-                    credentials_for: &transfer.source,
-                    headers: &transfer.headers,
-                    range,
-                    if_range: transfer.validators.if_range(),
-                };
+                let connection = self.connection.take();
                 tokio::select! {
                     biased;
                     () = self.stop.cancelled() => return Ok((Ended::Stopped, None)),
-                    response = transfer.http.fetch(&fetch, self.connection.take()) => response?,
+                    response = self.source.open(range, &self.route, connection) => response?,
                 }
             }
         };
-        check_response(&response.head, range, transfer.total, &transfer.validators)?;
+        let mut limiters = transfer.limiters.clone();
+        limiters.extend(response.connection.limiter.clone());
 
         let mut body = response.body;
         let mut flush_at = Instant::now() + MAX_BUFFER_AGE;
@@ -163,11 +161,14 @@ impl Worker {
             // One read can return several hundred KB. Passing that through a low speed
             // limit at once would make the progress jump and the data wait unsaved.
             for piece in data.chunks(LIMITED_PIECE) {
-                self.wait_for_limits(piece.len(), *position, buffer, &mut flush_at)
+                self.wait_for_limits(&limiters, piece.len(), *position, buffer, &mut flush_at)
                     .await?;
                 transfer
                     .received
                     .fetch_add(piece.len() as u64, Ordering::Relaxed);
+                for counter in &self.counters {
+                    counter.fetch_add(piece.len() as u64, Ordering::Relaxed);
+                }
                 let left = self.lease.end().saturating_sub(*position);
                 let useful = (piece.len() as u64).min(left) as usize;
                 if useful == 0 {
@@ -193,12 +194,13 @@ impl Worker {
     /// Not reading makes the server slow down through TCP flow control.
     async fn wait_for_limits(
         &self,
+        limiters: &[Arc<SpeedLimiter>],
         bytes: usize,
         position: u64,
         buffer: &mut Vec<u8>,
         flush_at: &mut Instant,
     ) -> Result<()> {
-        for limiter in &self.transfer.limiters {
+        for limiter in limiters {
             let mut pass = std::pin::pin!(limiter.take(bytes));
             loop {
                 tokio::select! {
