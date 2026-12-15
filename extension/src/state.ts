@@ -2,6 +2,7 @@
 // nothing to do, so variables do not last.
 
 import { api } from './browser'
+import type { Language } from './languages'
 import type { Reason, Status } from './messages'
 
 export interface State {
@@ -16,7 +17,7 @@ export interface State {
 }
 
 export interface Labels {
-  language: 'en' | 'fa'
+  language: Language
   download: string
   hide: string
 }

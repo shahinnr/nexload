@@ -1,0 +1,131 @@
+{
+  "name": {
+    "message": "Vela – 下载管理器"
+  },
+  "description": {
+    "message": "把下载交给电脑上的 Vela 下载管理器。"
+  },
+  "menu_link": {
+    "message": "用 Vela 下载"
+  },
+  "menu_all": {
+    "message": "用 Vela 下载所有链接…"
+  },
+  "popup_connected": {
+    "message": "已连接"
+  },
+  "popup_disabled": {
+    "message": "已在 Vela 的设置中关闭"
+  },
+  "popup_notRunning": {
+    "message": "Vela 已关闭，需要时会自动启动"
+  },
+  "popup_notInstalled": {
+    "message": "未找到 Vela。请安装并启动一次。"
+  },
+  "popup_oldExtension": {
+    "message": "此扩展对您的 Vela 来说太旧了，请更新扩展。"
+  },
+  "popup_oldApp": {
+    "message": "您的 Vela 对此扩展来说太旧了，请更新 Vela。"
+  },
+  "popup_invalid": {
+    "message": "Vela 无法理解此请求。"
+  },
+  "popup_internal": {
+    "message": "Vela 无法完成此操作，原因请查看日志。"
+  },
+  "popup_closedPage": {
+    "message": "浏览器不允许扩展读取此页面。"
+  },
+  "popup_access": {
+    "message": "允许访问网站"
+  },
+  "popup_catch": {
+    "message": "接管下载"
+  },
+  "popup_site": {
+    "message": "在此网站上"
+  },
+  "popup_video": {
+    "message": "下载此页面的视频…"
+  },
+  "popup_found": {
+    "message": "在此页面上找到"
+  },
+  "media_stream": {
+    "message": "视频流"
+  },
+  "media_video": {
+    "message": "视频"
+  },
+  "media_audio": {
+    "message": "声音"
+  },
+  "video_download": {
+    "message": "下载"
+  },
+  "video_hide": {
+    "message": "在此页面上隐藏"
+  },
+  "popup_pick": {
+    "message": "从此页面选择链接…"
+  },
+  "popup_open": {
+    "message": "打开 Vela"
+  },
+  "picker_title": {
+    "message": "选择要下载的链接"
+  },
+  "picker_search": {
+    "message": "搜索链接"
+  },
+  "picker_filter": {
+    "message": "类型"
+  },
+  "picker_all": {
+    "message": "全部"
+  },
+  "picker_pages": {
+    "message": "网页和其他"
+  },
+  "picker_every": {
+    "message": "选择所有显示的链接"
+  },
+  "picker_none": {
+    "message": "这里没有链接"
+  },
+  "picker_queue": {
+    "message": "队列"
+  },
+  "picker_mainQueue": {
+    "message": "主队列"
+  },
+  "picker_download": {
+    "message": "下载（{count}）"
+  },
+  "picker_busy": {
+    "message": "正在添加…"
+  },
+  "picker_added": {
+    "message": "已添加 {count} 个"
+  },
+  "picker_skipped": {
+    "message": "{count} 个已在列表中"
+  },
+  "category_compressed": {
+    "message": "压缩文件"
+  },
+  "category_documents": {
+    "message": "文档"
+  },
+  "category_music": {
+    "message": "音乐"
+  },
+  "category_video": {
+    "message": "视频"
+  },
+  "category_programs": {
+    "message": "程序"
+  }
+}

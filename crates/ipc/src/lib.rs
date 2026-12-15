@@ -207,7 +207,7 @@ pub enum Failure {
 #[serde(rename_all = "camelCase")]
 pub struct Status {
     pub app: String,
-    /// "en" or "fa".
+    /// The code of a language, such as "en".
     pub language: String,
     pub rules: Rules,
     pub queues: Vec<QueueName>,

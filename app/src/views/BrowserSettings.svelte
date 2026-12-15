@@ -1,69 +1,23 @@
 <script lang="ts">
-  import CircleCheck from '@lucide/svelte/icons/circle-check'
-  import { api, events } from '../lib/api'
   import { parseSites, parseTypes } from '../lib/files'
   import { t } from '../lib/i18n.svelte'
   import { store } from '../lib/store.svelte'
-  import type { Browser, BrowserSettings } from '../lib/types'
-  import Button from '../ui/Button.svelte'
+  import type { BrowserSettings } from '../lib/types'
   import Field from '../ui/Field.svelte'
   import Select from '../ui/Select.svelte'
   import Switch from '../ui/Switch.svelte'
+  import BrowserList from './BrowserList.svelte'
 
   const MB = 1 << 20
-  /** Names that no language translates. */
-  const names = { chrome: 'Google Chrome', edge: 'Microsoft Edge', firefox: 'Mozilla Firefox' }
-  const pages = {
-    chrome: 'chrome://extensions',
-    edge: 'edge://extensions',
-    firefox: 'about:debugging#/runtime/this-firefox',
-  }
 
   const settings = $derived(store.settings.browser)
   const save = (change: Partial<BrowserSettings>) =>
     store.saveSettings({ browser: { ...settings, ...change } })
-
-  let browsers = $state.raw<Browser[]>([])
-  function listen() {
-    void store.run(async () => (browsers = await api.browsers()))
-    const stop = events.browsers((now) => (browsers = now))
-    return () => void stop.then((f) => f())
-  }
 </script>
 
-<section class="space-y-2.5" {@attach listen}>
+<section class="space-y-2.5">
   <h3 class="text-sm font-medium text-muted">{t('settings.browser.list')}</h3>
-  {#each browsers as { id, extension } (id)}
-    <details class="rounded-xl border border-line">
-      <summary class="flex h-10 items-center gap-2.5 rounded-xl px-3 hover:bg-hover">
-        <span class="flex-1">{names[id]}</span>
-        {#if extension}
-          <span class="flex items-center gap-1.5 text-sm text-good">
-            <CircleCheck size={15} aria-hidden />{t('settings.browser.connected')}
-          </span>
-        {:else}
-          <span class="text-sm text-accent">{t('settings.browser.connect')}</span>
-        {/if}
-      </summary>
-      <div class="space-y-3 px-3 pt-1 pb-3.5 text-sm">
-        {#if extension}
-          <p class="text-muted">{t('settings.browser.version', { version: extension })}</p>
-        {/if}
-        <ol class="list-decimal space-y-1.5 ps-5">
-          <li>
-            {t(`settings.browser.step.open${id === 'firefox' ? '.firefox' : ''}`)}
-            <code dir="ltr" class="selectable rounded bg-hover px-1.5 py-0.5">{pages[id]}</code>
-          </li>
-          <li>{t(`settings.browser.step.load${id === 'firefox' ? '.firefox' : ''}`)}</li>
-        </ol>
-        <Button onclick={() => store.run(() => api.openExtension(id))}>
-          {t('settings.browser.folder')}
-        </Button>
-      </div>
-    </details>
-  {:else}
-    <p class="text-sm text-muted">{t('settings.browser.none')}</p>
-  {/each}
+  <BrowserList />
 </section>
 
 <Switch

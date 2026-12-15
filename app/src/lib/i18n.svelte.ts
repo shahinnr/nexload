@@ -1,30 +1,21 @@
 // Translations and everything else that depends on the language.
 
-import en from '../../locales/en.json'
-import fa from '../../locales/fa.json'
+import { all, type Key, type Lang } from './languages'
 
-export type Key = keyof typeof en
-export type Lang = 'en' | 'fa'
-
-// A missing Persian text is a type error here.
-const texts: Record<Lang, Record<Key, string>> = { en, fa }
-const locales: Record<Lang, string> = { en: 'en-US', fa: 'fa-IR' }
+export type { Key, Lang }
 
 let current = $state<Lang>('en')
 
-export function language(): Lang {
-  return current
-}
-
 /** For formats of the browser. */
 export function locale(): string {
-  return locales[current]
+  // The Arabic texts have European digits, which are common there too.
+  return current === 'ar' ? 'ar-u-nu-latn' : all[current].tag
 }
 
 export function setLanguage(lang: Lang) {
   current = lang
-  document.documentElement.lang = lang
-  document.documentElement.dir = lang === 'fa' ? 'rtl' : 'ltr'
+  document.documentElement.lang = all[lang].tag
+  document.documentElement.dir = all[lang].rtl ? 'rtl' : 'ltr'
 }
 
 /** Names and addresses keep their own direction inside a sentence. */
@@ -33,7 +24,7 @@ const [isolateStart, isolateEnd] = [String.fromCharCode(0x2068), String.fromChar
 export const isolate = (text: unknown) => `${isolateStart}${text}${isolateEnd}`
 
 export function t(key: Key, values: Record<string, string | number> = {}): string {
-  return texts[current][key].replace(/\{(\w+)\}/g, (whole, name: string) => {
+  return all[current].texts[key].replace(/\{(\w+)\}/g, (whole, name: string) => {
     const value = values[name]
     if (value === undefined) return whole
     if (typeof value === 'number') return number(value)
@@ -43,21 +34,32 @@ export function t(key: Key, values: Record<string, string | number> = {}): strin
 
 /** For keys that come from the program, such as error kinds. */
 export function has(key: string): key is Key {
-  return key in en
+  return key in all.en.texts
 }
 
-/** Picks between `key.one` and `key.other`. */
+const pluralRules = new Map<Lang, Intl.PluralRules>()
+
+/** Picks the form for this number, such as `key.one`. Russian and Arabic have up to six. */
 export function plural(key: 'list.count' | 'remove.title' | 'batch.count', count: number): string {
-  return t(`${key}.${count === 1 ? 'one' : 'other'}`, { count })
+  let rules = pluralRules.get(current)
+  if (!rules) pluralRules.set(current, (rules = new Intl.PluralRules(locale())))
+  const form = `${key}.${rules.select(count)}`
+  return t(form in all[current].texts ? (form as Key) : `${key}.other`, { count })
 }
 
 const numberFormats = new Map<string, Intl.NumberFormat>()
 
-export function number(value: number, digits = 0, fixed = false): string {
-  const key = `${current}${digits}${fixed}`
+export function number(
+  value: number,
+  digits = 0,
+  fixed = false,
+  style: 'decimal' | 'percent' = 'decimal',
+): string {
+  const key = `${current}${digits}${fixed}${style}`
   let format = numberFormats.get(key)
   if (!format) {
-    format = new Intl.NumberFormat(locales[current], {
+    format = new Intl.NumberFormat(locale(), {
+      style,
       maximumFractionDigits: digits,
       minimumFractionDigits: fixed ? digits : 0,
     })
@@ -66,11 +68,9 @@ export function number(value: number, digits = 0, fixed = false): string {
   return format.format(value)
 }
 
-export function percent(fraction: number): string {
+export function percent(fraction: number, digits = 1): string {
   // Never claims 100% before everything is there.
-  const value = Math.floor(fraction * 1000) / 10
-  const text = number(value, 1, true)
-  return current === 'fa' ? `${text}٪` : `${text}%`
+  return number(Math.floor(fraction * 1000) / 1000, digits, true, 'percent')
 }
 
 const units: Key[] = ['unit.bytes', 'unit.kb', 'unit.mb', 'unit.gb', 'unit.tb']
@@ -117,7 +117,7 @@ export function languageName(code: string, fallback: string | null): string {
   try {
     // Sites add endings of their own, such as "en-orig".
     const plain = code.replace(/-orig$/, '').replaceAll('_', '-')
-    const name = new Intl.DisplayNames(locales[current], { type: 'language' }).of(plain)
+    const name = new Intl.DisplayNames(locale(), { type: 'language' }).of(plain)
     if (name && name !== plain) return name
   } catch {
     // Not a code at all.
@@ -132,7 +132,7 @@ export function formatDate(milliseconds: number, options: Intl.DateTimeFormatOpt
   const key = current + JSON.stringify(options)
   let format = dateFormats.get(key)
   if (!format) {
-    format = new Intl.DateTimeFormat(locales[current], options)
+    format = new Intl.DateTimeFormat(locale(), options)
     dateFormats.set(key, format)
   }
   return format.format(milliseconds)
@@ -152,6 +152,6 @@ export function clock(milliseconds: number): string {
 
 /** The seven days in the order of the language, as 0 for Monday to 6 for Sunday. */
 export function weekDays(): number[] {
-  const first = current === 'fa' ? 5 : 0
+  const first = all[current].firstDay
   return Array.from({ length: 7 }, (_, i) => (first + i) % 7)
 }

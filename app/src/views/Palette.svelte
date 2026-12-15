@@ -193,7 +193,7 @@
   {onclose}
   onclick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
   aria-label={t('action.palette')}
-  class="mx-auto mt-[12vh] w-[36rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-line bg-raised shadow-float backdrop:bg-[oklch(0_0_0/0.25)] open:animate-[rise_120ms_ease-out]"
+  class="mx-auto mt-[12vh] w-[36rem] max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl sheet backdrop:bg-[oklch(0_0_0/0.25)] open:animate-[rise_120ms_ease-out]"
 >
   <div class="flex items-center gap-3 border-b border-line px-4">
     <Search size={17} class="shrink-0 text-muted" aria-hidden />

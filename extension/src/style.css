@@ -40,7 +40,7 @@ body {
     sans-serif;
   user-select: none;
 }
-:root:lang(fa) body {
+:root:is(:lang(fa), :lang(ar)) body {
   font-family: 'Segoe UI Variable Text', 'Vazirmatn Variable', 'Segoe UI', sans-serif;
 }
 :focus-visible {

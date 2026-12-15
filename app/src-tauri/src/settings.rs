@@ -41,6 +41,18 @@ impl Theme {
     }
 }
 
+/// What is behind the texts of a window. Windows 10 has only the first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Background {
+    Solid,
+    /// A little of the wallpaper.
+    #[default]
+    Mica,
+    /// Everything behind the window, blurred.
+    Glass,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProxyMode {
@@ -175,6 +187,17 @@ impl Default for BrowserSettings {
 pub struct Settings {
     pub language: Language,
     pub theme: Theme,
+    /// The name of a colour that the page knows, or one such as "#6750a4".
+    pub color: String,
+    /// Give the background some of the colour as well.
+    pub tint: bool,
+    pub background: Background,
+    /// How much shines through glass, in percent.
+    pub transparency: u8,
+    /// The user has been through the introduction, or skipped it.
+    pub welcomed: bool,
+    /// Look for new versions of the program every day.
+    pub check_updates: bool,
     pub download_folder: PathBuf,
     pub close_to_tray: bool,
     /// Continue what was active when the program ended.
@@ -219,6 +242,12 @@ impl Default for Settings {
         Self {
             language: Language::default(),
             theme: Theme::default(),
+            color: "indigo".into(),
+            tint: false,
+            background: Background::default(),
+            transparency: 80,
+            welcomed: false,
+            check_updates: true,
             download_folder: PathBuf::new(),
             close_to_tray: true,
             resume_on_start: true,
@@ -296,6 +325,9 @@ impl Settings {
             return Err(UiError::input("the number of connections is out of range"));
         }
         self.check_categories()?;
+        if !is_color(&self.color) || self.transparency > 100 {
+            return Err(UiError::input("not a colour or transparency"));
+        }
         if !self.browser.excluded.iter().all(|site| is_host(site)) {
             return Err(UiError::input("not the name of a site"));
         }
@@ -385,6 +417,13 @@ impl Settings {
 
     pub fn active_limit(&self) -> Option<u64> {
         self.limit_speed.then_some(self.speed_limit.max(1))
+    }
+}
+
+fn is_color(color: &str) -> bool {
+    match color.strip_prefix('#') {
+        Some(digits) => digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit()),
+        None => !color.is_empty() && color.bytes().all(|b| b.is_ascii_lowercase()),
     }
 }
 

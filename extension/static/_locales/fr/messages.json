@@ -1,0 +1,131 @@
+{
+  "name": {
+    "message": "Vela – Gestionnaire de téléchargements"
+  },
+  "description": {
+    "message": "Transmet les téléchargements au gestionnaire Vela de votre ordinateur."
+  },
+  "menu_link": {
+    "message": "Télécharger avec Vela"
+  },
+  "menu_all": {
+    "message": "Télécharger tous les liens avec Vela…"
+  },
+  "popup_connected": {
+    "message": "Connecté"
+  },
+  "popup_disabled": {
+    "message": "Désactivé dans les paramètres de Vela"
+  },
+  "popup_notRunning": {
+    "message": "Vela est fermé et démarre au besoin"
+  },
+  "popup_notInstalled": {
+    "message": "Vela est introuvable. Installez-le et démarrez-le une fois."
+  },
+  "popup_oldExtension": {
+    "message": "Cette extension est trop ancienne pour votre Vela. Mettez-la à jour."
+  },
+  "popup_oldApp": {
+    "message": "Votre Vela est trop ancien pour cette extension. Mettez-le à jour."
+  },
+  "popup_invalid": {
+    "message": "Vela n’a pas compris la demande."
+  },
+  "popup_internal": {
+    "message": "Vela n’a pas pu le faire. Son journal dit pourquoi."
+  },
+  "popup_closedPage": {
+    "message": "Le navigateur ne laisse pas les extensions lire cette page."
+  },
+  "popup_access": {
+    "message": "Autoriser l’accès aux sites web"
+  },
+  "popup_catch": {
+    "message": "Prendre en charge les téléchargements"
+  },
+  "popup_site": {
+    "message": "Sur ce site"
+  },
+  "popup_video": {
+    "message": "Télécharger la vidéo de cette page…"
+  },
+  "popup_found": {
+    "message": "Trouvé sur cette page"
+  },
+  "media_stream": {
+    "message": "Flux"
+  },
+  "media_video": {
+    "message": "Vidéo"
+  },
+  "media_audio": {
+    "message": "Son"
+  },
+  "video_download": {
+    "message": "Télécharger"
+  },
+  "video_hide": {
+    "message": "Masquer sur cette page"
+  },
+  "popup_pick": {
+    "message": "Choisir des liens de cette page…"
+  },
+  "popup_open": {
+    "message": "Ouvrir Vela"
+  },
+  "picker_title": {
+    "message": "Choisissez les liens à télécharger"
+  },
+  "picker_search": {
+    "message": "Rechercher des liens"
+  },
+  "picker_filter": {
+    "message": "Type"
+  },
+  "picker_all": {
+    "message": "Tous"
+  },
+  "picker_pages": {
+    "message": "Pages et autres"
+  },
+  "picker_every": {
+    "message": "Tout sélectionner"
+  },
+  "picker_none": {
+    "message": "Aucun lien ici"
+  },
+  "picker_queue": {
+    "message": "File d’attente"
+  },
+  "picker_mainQueue": {
+    "message": "File principale"
+  },
+  "picker_download": {
+    "message": "Télécharger ({count})"
+  },
+  "picker_busy": {
+    "message": "Ajout…"
+  },
+  "picker_added": {
+    "message": "{count} ajoutés"
+  },
+  "picker_skipped": {
+    "message": "{count} étaient déjà dans la liste"
+  },
+  "category_compressed": {
+    "message": "Archives"
+  },
+  "category_documents": {
+    "message": "Documents"
+  },
+  "category_music": {
+    "message": "Musique"
+  },
+  "category_video": {
+    "message": "Vidéo"
+  },
+  "category_programs": {
+    "message": "Programmes"
+  }
+}

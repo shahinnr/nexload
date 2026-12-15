@@ -5,15 +5,19 @@ import MediaPicker from './MediaPicker.svelte'
 import QuickAdd from './QuickAdd.svelte'
 import { asFailure, inApp, label } from './lib/api'
 import { store } from './lib/store.svelte'
+import { applyTheme } from './lib/theme'
 
 const target = document.getElementById('app')!
 const dark = matchMedia('(prefers-color-scheme: dark)')
 
-function applyTheme() {
-  const { theme } = store.settings
-  const name = theme === 'system' ? (dark.matches ? 'dark' : 'light') : theme
-  document.documentElement.dataset.theme = name
-}
+// "Transparency effects" and "Contrast themes" in the settings of Windows.
+const opaque = matchMedia('(prefers-reduced-transparency: reduce), (forced-colors: active)')
+
+const dress = () =>
+  applyTheme(store.settings, {
+    backdrops: store.app.backdrops && !opaque.matches,
+    dark: dark.matches,
+  })
 
 // A web page's menu and shortcuts have no place in a program. Text fields keep theirs.
 addEventListener('contextmenu', (event) => {
@@ -27,11 +31,10 @@ addEventListener('keydown', (event) => {
 
 try {
   await store.start()
-  if (store.app.mica) document.documentElement.dataset.mica = ''
   document.title = store.app.appName
-  dark.addEventListener('change', applyTheme)
+  for (const query of [dark, opaque]) query.addEventListener('change', dress)
   $effect.root(() => {
-    $effect(applyTheme)
+    $effect(dress)
   })
   mount({ quick: QuickAdd, media: MediaPicker }[label] ?? App, { target })
 } catch (error) {

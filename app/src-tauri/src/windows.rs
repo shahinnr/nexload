@@ -6,6 +6,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
+use tauri::utils::config::WindowEffectsConfig;
 use tauri::webview::PageLoadEvent;
 use tauri::window::{Effect, EffectsBuilder};
 use tauri::{
@@ -16,6 +17,7 @@ use vela_engine::APP_NAME;
 
 use crate::backend::Backend;
 use crate::native::{self, ButtonPlace, MaximizeButton};
+use crate::settings::{Background, Settings};
 
 pub const MAIN: &str = "main";
 pub const QUICK: &str = "quick";
@@ -181,15 +183,16 @@ fn builder<'a>(
     take_focus: bool,
 ) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
     let backend = app.state::<Backend>();
-    let mica = native::has_mica();
+    let settings = backend.settings();
+    let backdrops = native::has_backdrops();
     let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .title(APP_NAME)
         .decorations(false)
         .shadow(true)
-        .transparent(mica)
+        .transparent(backdrops)
         // The window's own surface is white and would hide the backdrop.
-        .no_redirection_bitmap(mica)
-        .theme(backend.settings().theme.for_window())
+        .no_redirection_bitmap(backdrops)
+        .theme(settings.theme.for_window())
         .data_directory(backend.data_dir.join("webview"))
         // Shown when the page is there, so that no white rectangle flashes up.
         .visible(false)
@@ -198,16 +201,56 @@ fn builder<'a>(
             if payload.event() != PageLoadEvent::Finished {
                 return;
             }
+            let settings = window.state::<Backend>().settings();
+            if let Err(error) = keep_glass(&window, &settings) {
+                tracing::warn!(%error, "glass turns grey behind other windows");
+            }
             if take_focus {
                 focus(&window);
             } else if let Err(error) = window.show() {
                 tracing::warn!(%error, "cannot show the window");
             }
         });
-    if mica {
-        builder = builder.effects(EffectsBuilder::new().effect(Effect::Mica).build());
+    if let Some(effects) = effects(&settings) {
+        builder = builder.effects(effects);
     }
     builder
+}
+
+fn effects(settings: &Settings) -> Option<WindowEffectsConfig> {
+    if !native::has_backdrops() {
+        return None;
+    }
+    let effect = match settings.background {
+        // The page paints all of it.
+        Background::Solid => return None,
+        Background::Mica => Effect::Mica,
+        Background::Glass => Effect::Acrylic,
+    };
+    Some(EffectsBuilder::new().effect(effect).build())
+}
+
+/// Makes the open windows look as the settings say. The pages do their part themselves.
+pub fn dress(app: &AppHandle, settings: &Settings) -> tauri::Result<()> {
+    for window in app.webview_windows().values() {
+        window.set_theme(settings.theme.for_window())?;
+        if native::has_backdrops() {
+            window.set_effects(effects(settings))?;
+            keep_glass(window, settings)?;
+        }
+    }
+    Ok(())
+}
+
+fn keep_glass(window: &WebviewWindow, settings: &Settings) -> tauri::Result<()> {
+    let keep = native::has_backdrops() && settings.background == Background::Glass;
+    let target = window.clone();
+    window.run_on_main_thread(move || {
+        let Ok(handle) = target.hwnd() else { return };
+        if let Err(error) = native::keep_glass(handle.0 as isize, keep) {
+            tracing::warn!(%error, "glass turns grey behind other windows");
+        }
+    })
 }
 
 fn focus(window: &WebviewWindow) {

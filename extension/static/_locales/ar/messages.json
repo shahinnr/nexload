@@ -1,0 +1,131 @@
+{
+  "name": {
+    "message": "Vela – مدير التنزيلات"
+  },
+  "description": {
+    "message": "يمرّر التنزيلات إلى مدير التنزيلات Vela على جهازك."
+  },
+  "menu_link": {
+    "message": "التنزيل باستخدام Vela"
+  },
+  "menu_all": {
+    "message": "تنزيل كل الروابط باستخدام Vela…"
+  },
+  "popup_connected": {
+    "message": "متصل"
+  },
+  "popup_disabled": {
+    "message": "موقوف في إعدادات Vela"
+  },
+  "popup_notRunning": {
+    "message": "Vela مغلق ويبدأ عند الحاجة"
+  },
+  "popup_notInstalled": {
+    "message": "لم يُعثر على Vela. ثبّته وشغّله مرة واحدة."
+  },
+  "popup_oldExtension": {
+    "message": "هذه الإضافة أقدم من أن تعمل مع Vela لديك. حدّثها."
+  },
+  "popup_oldApp": {
+    "message": "إصدار Vela لديك أقدم من أن يعمل مع هذه الإضافة. حدّثه."
+  },
+  "popup_invalid": {
+    "message": "لم يفهم Vela الطلب."
+  },
+  "popup_internal": {
+    "message": "لم يتمكن Vela من فعل ذلك. السبب مذكور في سجله."
+  },
+  "popup_closedPage": {
+    "message": "لا يسمح المتصفح للإضافات بقراءة هذه الصفحة."
+  },
+  "popup_access": {
+    "message": "السماح بالوصول إلى المواقع"
+  },
+  "popup_catch": {
+    "message": "تولّي التنزيلات"
+  },
+  "popup_site": {
+    "message": "في هذا الموقع"
+  },
+  "popup_video": {
+    "message": "تنزيل فيديو من هذه الصفحة…"
+  },
+  "popup_found": {
+    "message": "عُثر عليه في هذه الصفحة"
+  },
+  "media_stream": {
+    "message": "بث"
+  },
+  "media_video": {
+    "message": "فيديو"
+  },
+  "media_audio": {
+    "message": "صوت"
+  },
+  "video_download": {
+    "message": "تنزيل"
+  },
+  "video_hide": {
+    "message": "إخفاء في هذه الصفحة"
+  },
+  "popup_pick": {
+    "message": "اختيار روابط من هذه الصفحة…"
+  },
+  "popup_open": {
+    "message": "فتح Vela"
+  },
+  "picker_title": {
+    "message": "اختر الروابط التي تريد تنزيلها"
+  },
+  "picker_search": {
+    "message": "البحث في الروابط"
+  },
+  "picker_filter": {
+    "message": "النوع"
+  },
+  "picker_all": {
+    "message": "الكل"
+  },
+  "picker_pages": {
+    "message": "صفحات وغيرها"
+  },
+  "picker_every": {
+    "message": "تحديد كل المعروض"
+  },
+  "picker_none": {
+    "message": "لا روابط هنا"
+  },
+  "picker_queue": {
+    "message": "قائمة الانتظار"
+  },
+  "picker_mainQueue": {
+    "message": "القائمة الرئيسية"
+  },
+  "picker_download": {
+    "message": "تنزيل ({count})"
+  },
+  "picker_busy": {
+    "message": "جارٍ الإضافة…"
+  },
+  "picker_added": {
+    "message": "المُضاف: {count}"
+  },
+  "picker_skipped": {
+    "message": "الموجود في القائمة من قبل: {count}"
+  },
+  "category_compressed": {
+    "message": "ملفات مضغوطة"
+  },
+  "category_documents": {
+    "message": "مستندات"
+  },
+  "category_music": {
+    "message": "موسيقى"
+  },
+  "category_video": {
+    "message": "فيديو"
+  },
+  "category_programs": {
+    "message": "برامج"
+  }
+}

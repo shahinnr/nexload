@@ -1,6 +1,8 @@
 // The messages between the page and the program. The Rust side is in
 // `src-tauri/src/{commands,manage,hub,after,power,settings,error}.rs`.
 
+import type { Lang } from './languages'
+
 export type State = 'queued' | 'waiting' | 'active' | 'paused' | 'completed' | 'failed'
 
 export interface Failure {
@@ -147,8 +149,18 @@ export interface Countdown {
 }
 
 export interface Settings {
-  language: 'system' | 'en' | 'fa'
+  language: 'system' | Lang
   theme: 'system' | 'light' | 'dark'
+  /** One of `presets`, or a colour such as "#6750a4". */
+  color: string
+  /** Give the background some of the colour as well. */
+  tint: boolean
+  background: 'solid' | 'mica' | 'glass'
+  /** How much shines through glass, in percent. */
+  transparency: number
+  welcomed: boolean
+  /** Look for new versions of the program every day. */
+  checkUpdates: boolean
   downloadFolder: string
   closeToTray: boolean
   resumeOnStart: boolean
@@ -277,11 +289,19 @@ export interface InstallProgress {
   total: number | null
 }
 
+export interface UpdateState {
+  /** Whether this copy can update itself. */
+  supported: boolean
+  /** The newer version, if one was found. */
+  version: string | null
+}
+
 export interface Snapshot {
   appName: string
   version: string
-  systemLanguage: 'en' | 'fa'
-  mica: boolean
+  systemLanguage: Lang
+  /** Windows can have a translucent background. */
+  backdrops: boolean
   dnsProviders: Record<string, string>
   settings: Settings
   downloads: Download[]

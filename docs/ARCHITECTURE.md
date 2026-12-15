@@ -197,8 +197,7 @@ views --> api.ts --> commands.rs --> Backend --> engine
   separate from the rest, so progress redraws one row and does not filter or sort the list.
 - **The list** draws only the visible rows. With 5,000 entries, scrolling took at most 10.5 ms
   per frame and a search 12 ms on the development machine.
-- **Texts** are in `app/locales`, used by both Rust and the page. A test checks that both
-  languages have the same keys and placeholders.
+- **Texts** are in `app/locales`, used by both Rust and the page, see [Languages](#languages).
 
 ### What the page may do
 
@@ -221,15 +220,67 @@ not. `native::MaximizeButton` is an invisible window above the page's maximize b
 does. It reports hovering and pressing to the page, which draws the button. Windows creates
 such a window only for programs whose manifest names Windows 10, hence `app.manifest`.
 
-### Mica
+### Colours and glass
 
-On Windows 11, title bar and sidebar are transparent and show Mica. The window
-must have no surface of its own (`no_redirection_bitmap`): otherwise that surface is white and
-hides the backdrop, which makes the dark theme unreadable. Older versions get a solid colour.
+`lib/theme.ts` takes hue and strength from the colour that the user chose; `app.css` fixes the
+lightness of every role, in OKLCH. So any colour works with both themes and texts stay readable;
+a test checks the contrast (4.5 : 1) for all presets and for extreme colours.
+
+The background of the window is one of three:
+
+- **Solid**: the page paints everything. The fallback for Windows 10, for people who turned off
+  transparency effects, and for contrast themes.
+- **Mica** ("Soft"): title bar and sidebar are transparent and show a little of the wallpaper.
+- **Glass**: acrylic. The whole page is partly transparent and shows the windows behind, blurred.
+  Windows makes it grey when the window is not in front; `native::keep_glass` answers
+  `WM_NCACTIVATE` so that it stays. The clearest setting keeps 45 percent of the window's own
+  colour, because texts must stay readable in front of a white page as well. The test for this
+  uses colours measured on photographs of the screen.
+
+A window with a backdrop must have no surface of its own (`no_redirection_bitmap`): otherwise that
+surface is white and hides it.
+
+### Languages
+
+There are ten, in `app/locales`, for the page and for Rust (tray, notifications). The extension has
+its own few texts in `extension/static/_locales`. Tests check that every language has all keys and
+the same placeholders; a missing text is also a type error. Plurals follow `Intl.PluralRules`, so a
+language can have more forms than English, such as `list.count.few` in Russian. Numbers, dates and
+percentages come from `Intl` as well.
+
+To add a language:
+
+1. Translate `app/locales/en.json` and `extension/static/_locales/en/messages.json`.
+2. Add a line to `app/src/lib/languages.ts`, to `languages!` in `app/src-tauri/src/text.rs`, and to
+   `extension/src/languages.ts`.
+3. If its script is missing in Segoe UI, add a font in `app.css`.
+
+### Starting with Windows
+
+`autostart.rs` sets the usual value in the registry (`CurrentVersion\Run`). That is the only place
+where it is kept, because the task manager can change it as well. The introduction offers it and
+not the installer, as the spec has it: every update runs the installer again, which would then have
+to remember the answer.
+
+### Updates
+
+`update.rs` uses the updater of Tauri. The address and the public key become part of the
+configuration only when `scripts/release.ps1` builds a release with them. Without them, and
+in copies that were not installed, the settings say that there are no updates.
+
+- The installer has to be signed with our key, and the signature contains the version
+  (`requireSignedVersion`). So whoever controls the server can neither make up an update nor offer
+  an old version with known gaps as a new one.
+- Nothing is installed without a click. The engine saves and ends before the installer starts.
+- A browser keeps the native host running, so `installer.nsh` moves the old one away instead of
+  replacing it. The browser goes on with it until it connects again.
+
+The updater brings a second HTTP client (`reqwest`) and a second TLS provider. It follows the proxy
+setting, but not encrypted DNS or the choice of networks.
 
 ### Right-to-left
 
-All spacing uses logical properties, so Persian mirrors the layout without extra rules. These
+All spacing uses logical properties, so Persian and Arabic mirror the layout without extra rules. These
 stay as they are in every language: the window buttons, which Windows also keeps on the right;
 the time axis of the speed graph; addresses and paths. File names read in their own direction
 but line up with the text around them. Keyboard shortcuts use the position of a key, because
@@ -437,5 +488,6 @@ versions the program does not start.
 - YouTube sometimes asks a network to prove that it is not a robot. We do not work around this.
   Being signed in, in the browser, usually helps.
 - A schedule needs the running program; it does not wake the computer.
+- The eight languages added last were translated by a machine and not yet read by native speakers.
 - Binding to a second real adapter was not verified on hardware, see
   [`TESTING.md`](TESTING.md).

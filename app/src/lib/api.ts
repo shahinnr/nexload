@@ -26,6 +26,7 @@ import type {
   Snapshot,
   Statistics,
   Update,
+  UpdateState,
   Wish,
   ZipEntry,
 } from './types'
@@ -128,6 +129,13 @@ export const api = {
   /** Updates one, or installs all that are missing. */
   installComponents: (update: Component['id'] | null) =>
     call<void>('install_components', { update }),
+  /** Whether the program starts together with Windows. */
+  autostart: () => call<boolean>('autostart'),
+  setAutostart: (on: boolean) => call<void>('set_autostart', { on }),
+  updateState: () => call<UpdateState>('update_state'),
+  checkUpdate: () => call<UpdateState>('check_update'),
+  /** Ends the program if it works. */
+  installUpdate: () => call<void>('install_update'),
   browsers: () => call<Browser[]>('browsers'),
   openExtension: (browser: Browser['id']) => call<void>('open_extension', { browser }),
   /** Opens the page of a download, and gives it the next fitting link from the browser. */
@@ -146,6 +154,7 @@ export const events = {
   components: (handler: (components: Component[]) => void) => backend.on('components', handler),
   installing: (handler: (progress: InstallProgress) => void) =>
     backend.on('installing', handler),
+  updateFound: (handler: (state: UpdateState) => void) => backend.on('update-found', handler),
   reopened: (handler: () => void) => backend.on('reopened', handler),
   maximizeButton: (handler: (pointer: 'over' | 'down' | 'away') => void) =>
     backend.on('maximize-button', handler),

@@ -35,8 +35,8 @@ pub struct Snapshot {
     version: &'static str,
     /// The language to show if the settings say "system".
     system_language: Language,
-    /// The window has a translucent background.
-    mica: bool,
+    /// Windows can have a translucent background.
+    backdrops: bool,
     dns_providers: HashMap<&'static str, &'static str>,
     settings: Settings,
     downloads: Vec<DownloadView>,
@@ -64,7 +64,7 @@ pub async fn snapshot(window: WebviewWindow, backend: State<'_, Backend>) -> UiR
         app_name: APP_NAME,
         version: env!("CARGO_PKG_VERSION"),
         system_language: Language::System.resolve(),
-        mica: native::has_mica(),
+        backdrops: native::has_backdrops(),
         dns_providers: DNS_PROVIDERS.iter().copied().collect(),
         settings: backend.settings(),
         downloads: downloads.into_iter().map(|d| backend.hub.view(d)).collect(),

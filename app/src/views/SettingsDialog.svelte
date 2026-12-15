@@ -19,13 +19,17 @@
   import Select from '../ui/Select.svelte'
   import SpeedField from '../ui/SpeedField.svelte'
   import Switch from '../ui/Switch.svelte'
+  import AutostartSwitch from './AutostartSwitch.svelte'
   import BrowserSettings from './BrowserSettings.svelte'
   import FileSettings from './FileSettings.svelte'
   import FolderField from './FolderField.svelte'
   import HotkeyField from './HotkeyField.svelte'
+  import LanguageSelect from './LanguageSelect.svelte'
+  import LookSettings from './LookSettings.svelte'
   import MediaSettings from './MediaSettings.svelte'
   import NetworkSettings from './NetworkSettings.svelte'
   import QueueSettings from './QueueSettings.svelte'
+  import UpdateSettings from './UpdateSettings.svelte'
 
   let { page: first, onclose }: { page: string; onclose: () => void } = $props()
 
@@ -98,6 +102,9 @@
         class="-me-5 min-w-0 flex-1 space-y-5 overflow-y-auto pe-5 pb-3"
       >
         {#if page === 'general'}
+          <Field label={t('settings.language')} inline>
+            {#snippet children(id)}<LanguageSelect {id} />{/snippet}
+          </Field>
           <Field label={t('settings.folder')}>
             {#snippet children(id)}
               <FolderField
@@ -132,6 +139,7 @@
             checked={settings.closeToTray}
             onchange={(closeToTray) => save({ closeToTray })}
           />
+          <AutostartSwitch />
           <Switch
             label={t('settings.resumeOnStart')}
             checked={settings.resumeOnStart}
@@ -148,37 +156,7 @@
             onchange={(notifyFailed) => save({ notifyFailed })}
           />
         {:else if page === 'appearance'}
-          <Field label={t('settings.theme')} inline>
-            {#snippet children(id)}
-              <Select
-                {id}
-                class="w-48"
-                value={settings.theme}
-                options={[
-                  ['system', t('settings.theme.system')],
-                  ['light', t('settings.theme.light')],
-                  ['dark', t('settings.theme.dark')],
-                ]}
-                onchange={(theme) => save({ theme })}
-              />
-            {/snippet}
-          </Field>
-          <Field label={t('settings.language')} inline>
-            {#snippet children(id)}
-              <!-- Each language is written in itself, to be found by whoever needs it. -->
-              <Select
-                {id}
-                class="w-48"
-                value={settings.language}
-                options={[
-                  ['system', t('settings.language.system')],
-                  ['en', 'English'],
-                  ['fa', 'فارسی'],
-                ]}
-                onchange={(language) => save({ language })}
-              />
-            {/snippet}
-          </Field>
+          <LookSettings />
         {:else if page === 'queues'}
           <QueueSettings />
         {:else if page === 'files'}
@@ -264,6 +242,7 @@
             </p>
             <p class="text-sm text-muted">{t('settings.privacy')}</p>
           </div>
+          <UpdateSettings />
           <Button onclick={() => store.run(api.openLogs)}>{t('action.logs')}</Button>
         {/if}
       </div>

@@ -12,7 +12,7 @@
     primary: 'bg-accent-fill text-white hover:bg-accent-hover',
     normal: 'border border-line-strong bg-field hover:bg-hover active:bg-press',
     quiet: 'hover:bg-hover active:bg-press',
-    danger: 'bg-bad-soft text-bad hover:bg-bad hover:text-surface',
+    danger: 'bg-bad-soft text-bad hover:bg-bad hover:text-paper',
   }
 </script>
 

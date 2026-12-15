@@ -111,7 +111,7 @@
         {@const share = (chosen + 0.5) / buckets.length}
         <div
           dir="auto"
-          class="pointer-events-none absolute -top-3 z-10 rounded-lg border border-line bg-raised px-3 py-2 text-sm shadow-float"
+          class="pointer-events-none absolute -top-3 z-10 rounded-lg sheet px-3 py-2 text-sm"
           style:left="calc(5.5rem + (100% - 5.5rem) * {share})"
           style:transform="translateX({share > 0.5 ? 'calc(-100% - 1rem)' : '1rem'})"
         >

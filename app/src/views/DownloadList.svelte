@@ -173,24 +173,26 @@
   }
 </script>
 
-<div
-  bind:this={viewport}
-  bind:clientHeight={height}
-  onscroll={() => (top = viewport.scrollTop)}
-  role="grid"
-  tabindex="0"
-  aria-label={t('list.label')}
-  aria-multiselectable="true"
-  aria-rowcount={store.visible.length}
-  aria-activedescendant={store.current === null ? undefined : `row-${store.current}`}
-  {onkeydown}
-  class="group/list relative min-h-0 flex-1 overflow-y-auto px-2 pb-2 outline-none"
->
-  <div class="relative" style:height="{store.visible.length * ROW}px">
-    <div class="absolute inset-x-0" style:transform="translateY({first * ROW}px)">
-      {#each shown as item, i (item.id)}
-        <Row {item} index={first + i} onmenu={(e) => openMenu(e, item.id)} />
-      {/each}
+<div class="relative flex min-h-0 flex-1 flex-col">
+  <div
+    bind:this={viewport}
+    bind:clientHeight={height}
+    onscroll={() => (top = viewport.scrollTop)}
+    role="grid"
+    tabindex="0"
+    aria-label={t('list.label')}
+    aria-multiselectable="true"
+    aria-rowcount={store.visible.length}
+    aria-activedescendant={store.current === null ? undefined : `row-${store.current}`}
+    {onkeydown}
+    class="group/list relative min-h-0 flex-1 overflow-y-auto px-2 pb-2 outline-none"
+  >
+    <div class="relative" style:height="{store.visible.length * ROW}px">
+      <div class="absolute inset-x-0" style:transform="translateY({first * ROW}px)">
+        {#each shown as item, i (item.id)}
+          <Row {item} index={first + i} onmenu={(e) => openMenu(e, item.id)} />
+        {/each}
+      </div>
     </div>
   </div>
   {#if !store.visible.length}

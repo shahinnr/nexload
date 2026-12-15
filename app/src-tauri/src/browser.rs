@@ -25,7 +25,6 @@ use crate::commands::{self, AddRequest, is_present};
 use crate::error::{UiError, UiResult};
 use crate::handoff::{self, Handoff, is_same_name};
 use crate::settings::{BrowserSettings, CaughtFiles, Settings};
-use crate::text::Language;
 use crate::{media, notify, register, windows};
 
 /// Name under which the last contact with each browser is saved.
@@ -216,10 +215,7 @@ async fn status(backend: &Backend) -> Option<Status> {
     };
     Some(Status {
         app: env!("CARGO_PKG_VERSION").into(),
-        language: match settings.language.resolve() {
-            Language::Fa => "fa".into(),
-            _ => "en".into(),
-        },
+        language: settings.language.code().into(),
         rules: rules(&settings),
         queues: queues.into_iter().map(queue).collect(),
     })

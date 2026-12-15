@@ -3,48 +3,58 @@
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 
-/* The only place that names colours. Everything else uses the roles below. */
+/*
+ * The only place that names colours. Everything else uses the roles below. Hue and chroma
+ * come from the colour that the user chose, see `lib/theme.ts`; the lightness is fixed, so
+ * that texts stay readable. With `--tint`, the greys take on some of the colour as well.
+ */
 :root {
   color-scheme: light;
-  --window: oklch(0.965 0.004 270);
-  --surface: oklch(0.995 0.001 270);
+  --hue: 270;
+  --deep: 0.21;
+  --bright: 0.13;
+  --tint: 0;
+  --density: 40%;
+  --window: oklch(calc(0.965 - 0.015 * var(--tint)) calc(0.004 + 0.018 * var(--tint)) var(--hue));
+  --paper: oklch(calc(0.995 - 0.007 * var(--tint)) calc(0.001 + 0.006 * var(--tint)) var(--hue));
+  --surface: var(--paper);
   --raised: oklch(1 0 0);
   --field: oklch(1 0 0);
-  --line: oklch(0.2 0.02 270 / 0.1);
-  --line-strong: oklch(0.2 0.02 270 / 0.22);
-  --hover: oklch(0.2 0.02 270 / 0.05);
-  --press: oklch(0.2 0.02 270 / 0.09);
-  --text: oklch(0.24 0.015 270);
-  --muted: oklch(0.49 0.015 270);
-  --accent: oklch(0.54 0.21 270);
-  --accent-fill: oklch(0.54 0.21 270);
-  --accent-hover: oklch(0.49 0.21 270);
-  --accent-soft: oklch(0.54 0.21 270 / 0.1);
+  --line: oklch(0.2 0.02 var(--hue) / 0.1);
+  --line-strong: oklch(0.2 0.02 var(--hue) / 0.22);
+  --hover: oklch(0.2 0.02 var(--hue) / 0.05);
+  --press: oklch(0.2 0.02 var(--hue) / 0.09);
+  --text: oklch(0.24 0.015 var(--hue));
+  --muted: oklch(0.49 0.015 var(--hue));
+  --accent: oklch(0.52 var(--deep) var(--hue));
+  --accent-fill: oklch(0.54 var(--deep) var(--hue));
+  --accent-hover: oklch(0.49 var(--deep) var(--hue));
+  --accent-soft: oklch(0.54 var(--deep) var(--hue) / 0.1);
   --good: oklch(0.52 0.13 155);
   --good-soft: oklch(0.55 0.14 155 / 0.12);
   --warn: oklch(0.54 0.12 65);
   --warn-soft: oklch(0.65 0.14 65 / 0.14);
   --bad: oklch(0.53 0.19 25);
   --bad-soft: oklch(0.58 0.2 25 / 0.1);
-  --shadow: 0 16px 48px oklch(0.2 0.03 270 / 0.2), 0 2px 8px oklch(0.2 0.03 270 / 0.1);
+  --shadow: 0 16px 48px oklch(0.2 0.03 var(--hue) / 0.2), 0 2px 8px oklch(0.2 0.03 var(--hue) / 0.1);
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --window: oklch(0.2 0.008 270);
-  --surface: oklch(0.235 0.009 270);
-  --raised: oklch(0.275 0.011 270);
-  --field: oklch(0.215 0.009 270);
+  --window: oklch(0.2 calc(0.008 + 0.022 * var(--tint)) var(--hue));
+  --paper: oklch(0.235 calc(0.009 + 0.026 * var(--tint)) var(--hue));
+  --raised: oklch(0.275 calc(0.011 + 0.03 * var(--tint)) var(--hue));
+  --field: oklch(0.215 calc(0.009 + 0.022 * var(--tint)) var(--hue));
   --line: oklch(1 0 0 / 0.08);
   --line-strong: oklch(1 0 0 / 0.18);
   --hover: oklch(1 0 0 / 0.05);
   --press: oklch(1 0 0 / 0.09);
-  --text: oklch(0.95 0.004 270);
-  --muted: oklch(0.73 0.012 270);
-  --accent: oklch(0.76 0.13 272);
-  --accent-fill: oklch(0.56 0.2 270);
-  --accent-hover: oklch(0.61 0.19 270);
-  --accent-soft: oklch(0.7 0.16 272 / 0.16);
+  --text: oklch(0.95 0.004 var(--hue));
+  --muted: oklch(0.73 0.012 var(--hue));
+  --accent: oklch(0.76 var(--bright) var(--hue));
+  --accent-fill: oklch(0.55 var(--deep) var(--hue));
+  --accent-hover: oklch(0.5 var(--deep) var(--hue));
+  --accent-soft: oklch(0.7 var(--bright) var(--hue) / 0.17);
   --good: oklch(0.79 0.14 158);
   --good-soft: oklch(0.75 0.14 158 / 0.15);
   --warn: oklch(0.82 0.12 78);
@@ -54,11 +64,25 @@
   --shadow: 0 16px 48px oklch(0 0 0 / 0.5), 0 2px 8px oklch(0 0 0 / 0.3);
 }
 
+/* Windows shows what is behind the window, blurred. The less dense, the more of it. */
+:root[data-background='glass'] {
+  --surface: color-mix(in oklab, var(--paper) calc(var(--density) * 0.75 + 8%), transparent);
+  --field: oklch(1 0 0 / 0.45);
+  --line: oklch(0.2 0.02 var(--hue) / 0.12);
+  --muted: oklch(0.38 0.015 var(--hue));
+}
+:root[data-background='glass'][data-theme='dark'] {
+  --field: oklch(0 0 0 / 0.18);
+  --line: oklch(1 0 0 / 0.1);
+  --muted: oklch(0.88 0.012 var(--hue));
+}
+
 @theme inline {
   --color-*: initial;
   --color-white: #fff;
   --color-window: var(--window);
   --color-surface: var(--surface);
+  --color-paper: var(--paper);
   --color-raised: var(--raised);
   --color-field: var(--field);
   --color-line: var(--line);
@@ -101,12 +125,21 @@
     user-select: none;
     cursor: default;
   }
-  /* The window itself draws the background. */
-  :root[data-mica] body {
-    background: transparent;
+  /* Windows draws the background, or a part of it. */
+  :root[data-background='mica'] body {
+    background: color-mix(in oklab, var(--window) calc(45% * var(--tint)), transparent);
   }
-  :root:lang(fa) body {
+  :root[data-background='glass'] body {
+    background: color-mix(in oklab, var(--window) var(--density), transparent);
+  }
+  :root:is(:lang(fa), :lang(ar)) body {
     font-family: 'Vazirmatn Variable', 'Segoe UI', sans-serif;
+  }
+  :root:lang(zh) body {
+    font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  }
+  :root:lang(hi) body {
+    font-family: 'Segoe UI Variable Text', 'Segoe UI', 'Nirmala UI', sans-serif;
   }
   :focus-visible {
     outline: 2px solid var(--accent);
@@ -142,6 +175,20 @@
 }
 
 @layer components {
+  /* What lies above the rest of the window: dialogs, menus, messages. */
+  .sheet {
+    border: 1px solid var(--line);
+    background: var(--raised);
+    box-shadow: var(--shadow);
+  }
+  :root[data-background='glass'] .sheet {
+    background: color-mix(in oklab, var(--raised) 84%, transparent);
+    backdrop-filter: blur(28px) saturate(1.5);
+  }
+  /* In a window that is transparent itself, that filter lets sharp outlines through. */
+  :root[data-background='glass'] #app:has(> dialog[open]) > div:first-child {
+    filter: blur(9px);
+  }
   .field {
     height: 2rem;
     width: 100%;
@@ -170,6 +217,31 @@
   .selectable {
     user-select: text;
     cursor: text;
+  }
+}
+
+/* Contrast themes of Windows replace all colours, so what only a colour shows needs a line. */
+@media (forced-colors: active) {
+  [aria-selected='true'],
+  [aria-current='page'],
+  label:has(> input[type='radio']:checked) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  [role='switch'] > span,
+  [role='progressbar'] > div {
+    background: CanvasText;
+    forced-color-adjust: none;
+  }
+  [role='switch'][aria-checked='true'] {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+  /* The colours to choose from are the point. */
+  input[name='color'] ~ *,
+  label:has(> input[name='color']),
+  .look {
+    forced-color-adjust: none;
   }
 }
 

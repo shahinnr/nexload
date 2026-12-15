@@ -1,0 +1,131 @@
+{
+  "name": {
+    "message": "Vela – Gestor de descargas"
+  },
+  "description": {
+    "message": "Pasa las descargas al gestor de descargas Vela de tu equipo."
+  },
+  "menu_link": {
+    "message": "Descargar con Vela"
+  },
+  "menu_all": {
+    "message": "Descargar todos los enlaces con Vela…"
+  },
+  "popup_connected": {
+    "message": "Conectado"
+  },
+  "popup_disabled": {
+    "message": "Desactivado en los ajustes de Vela"
+  },
+  "popup_notRunning": {
+    "message": "Vela está cerrado y se inicia cuando hace falta"
+  },
+  "popup_notInstalled": {
+    "message": "No se ha encontrado Vela. Instálalo e inícialo una vez."
+  },
+  "popup_oldExtension": {
+    "message": "Esta extensión es demasiado antigua para tu Vela. Actualízala."
+  },
+  "popup_oldApp": {
+    "message": "Tu Vela es demasiado antiguo para esta extensión. Actualízalo."
+  },
+  "popup_invalid": {
+    "message": "Vela no ha entendido la solicitud."
+  },
+  "popup_internal": {
+    "message": "Vela no ha podido hacerlo. Su registro explica por qué."
+  },
+  "popup_closedPage": {
+    "message": "El navegador no deja que las extensiones lean esta página."
+  },
+  "popup_access": {
+    "message": "Permitir el acceso a los sitios web"
+  },
+  "popup_catch": {
+    "message": "Encargarse de las descargas"
+  },
+  "popup_site": {
+    "message": "En este sitio"
+  },
+  "popup_video": {
+    "message": "Descargar el vídeo de esta página…"
+  },
+  "popup_found": {
+    "message": "Encontrado en esta página"
+  },
+  "media_stream": {
+    "message": "Emisión"
+  },
+  "media_video": {
+    "message": "Vídeo"
+  },
+  "media_audio": {
+    "message": "Sonido"
+  },
+  "video_download": {
+    "message": "Descargar"
+  },
+  "video_hide": {
+    "message": "Ocultar en esta página"
+  },
+  "popup_pick": {
+    "message": "Elegir enlaces de esta página…"
+  },
+  "popup_open": {
+    "message": "Abrir Vela"
+  },
+  "picker_title": {
+    "message": "Elige los enlaces que quieres descargar"
+  },
+  "picker_search": {
+    "message": "Buscar enlaces"
+  },
+  "picker_filter": {
+    "message": "Tipo"
+  },
+  "picker_all": {
+    "message": "Todos"
+  },
+  "picker_pages": {
+    "message": "Páginas y otros"
+  },
+  "picker_every": {
+    "message": "Seleccionar todos los mostrados"
+  },
+  "picker_none": {
+    "message": "Aquí no hay enlaces"
+  },
+  "picker_queue": {
+    "message": "Cola"
+  },
+  "picker_mainQueue": {
+    "message": "Cola principal"
+  },
+  "picker_download": {
+    "message": "Descargar ({count})"
+  },
+  "picker_busy": {
+    "message": "Añadiendo…"
+  },
+  "picker_added": {
+    "message": "{count} añadidos"
+  },
+  "picker_skipped": {
+    "message": "{count} ya estaban en la lista"
+  },
+  "category_compressed": {
+    "message": "Comprimidos"
+  },
+  "category_documents": {
+    "message": "Documentos"
+  },
+  "category_music": {
+    "message": "Música"
+  },
+  "category_video": {
+    "message": "Vídeo"
+  },
+  "category_programs": {
+    "message": "Programas"
+  }
+}

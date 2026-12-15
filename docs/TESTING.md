@@ -94,6 +94,19 @@ cover the video. On real sites, only the list of qualities was tried. These are 
   until the download is complete.
 - Look at the button on the sites that you use. It must not cover anything that you need there.
 
+## Release
+
+`scripts/release.ps1`, installing, updating with a running native host, starting again and
+uninstalling were tried on Windows 11, and the updater with a key and a server of our own: it
+refused a changed file and a wrong version. `axe-core` found nothing in any view, light, dark and
+right-to-left. With 5,000 downloads, scrolling kept the full 100 frames per second of the screen,
+also on glass. Next to the clock the program used 11 MB (30 MB working set). These are left:
+
+- Install the first release that people get, publish a second one, and update from the first.
+- Install on Windows 10 and on a computer that never had WebView2.
+- Let native speakers read the translations, above all Arabic, Hindi and Chinese.
+- Use the introduction, the settings and the list with Narrator.
+
 ## Management
 
 These affect the whole computer, so no test does them:

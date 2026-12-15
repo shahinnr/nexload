@@ -51,7 +51,7 @@
   aria-label={label}
   {onkeydown}
   ontoggle={(e) => e.newState === 'closed' && onclose()}
-  class="fixed inset-auto m-0 min-w-48 rounded-xl border border-line bg-raised p-1 text-text shadow-float open:animate-[fade_100ms]"
+  class="fixed inset-auto m-0 min-w-48 rounded-xl sheet p-1 text-text open:animate-[fade_100ms]"
 >
   {#each items as item (item.label)}
     {#if item.apart}<hr class="mx-2 my-1 border-line" />{/if}

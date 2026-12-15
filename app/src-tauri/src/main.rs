@@ -3,6 +3,7 @@
 
 mod after;
 mod archive;
+mod autostart;
 mod backend;
 mod browser;
 mod clipboard;
@@ -21,6 +22,7 @@ mod register;
 mod settings;
 mod text;
 mod tray;
+mod update;
 mod windows;
 
 use std::path::{Path, PathBuf};
@@ -80,6 +82,11 @@ fn data_dir(custom: Option<&Path>) -> Result<PathBuf, Failure> {
     if let Some(dir) = custom {
         return Ok(dir.to_owned());
     }
+    // The portable version comes with this folder.
+    let beside = std::env::current_exe()?.with_file_name("data");
+    if beside.is_dir() {
+        return Ok(beside);
+    }
     let base = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
     Ok(Path::new(&base).join(APP_NAME))
 }
@@ -117,6 +124,9 @@ fn run(data_dir: PathBuf, separate: bool, hidden: bool) -> Result<(), Failure> {
             if let Err(error) = register::add(&data_dir) {
                 tracing::error!(%error, "browsers may not find this program");
             }
+            if let Err(error) = autostart::follow() {
+                tracing::warn!(%error, "cannot correct how Windows starts this program");
+            }
         });
     }
     let app = builder
@@ -124,6 +134,7 @@ fn run(data_dir: PathBuf, separate: bool, hidden: bool) -> Result<(), Failure> {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(windows::TitleBar::default())
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -142,6 +153,8 @@ fn run(data_dir: PathBuf, separate: bool, hidden: bool) -> Result<(), Failure> {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            autostart::autostart,
+            autostart::set_autostart,
             browser::await_link,
             browser::browsers,
             browser::open_extension,
@@ -198,6 +211,9 @@ fn run(data_dir: PathBuf, separate: bool, hidden: bool) -> Result<(), Failure> {
             manage::set_place,
             manage::set_queue,
             manage::statistics,
+            update::check_update,
+            update::install_update,
+            update::update_state,
         ])
         .build(tauri::generate_context!())?;
     app.run(|_, event| {
@@ -230,6 +246,7 @@ async fn set_up(app: &AppHandle, data_dir: PathBuf) -> Result<(), Failure> {
     backend.watch_clipboard(app);
     play::tidy(&backend).await;
     tauri::async_runtime::spawn(media::keep_current(app.clone()));
+    tauri::async_runtime::spawn(update::keep_looking(app.clone()));
     if let Err(error) = after::resume(app).await {
         tracing::error!(%error, "cannot go on with finished downloads");
     }

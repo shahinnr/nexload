@@ -1,0 +1,131 @@
+{
+  "name": {
+    "message": "Vela – менеджер загрузок"
+  },
+  "description": {
+    "message": "Передаёт загрузки менеджеру Vela на вашем компьютере."
+  },
+  "menu_link": {
+    "message": "Скачать с помощью Vela"
+  },
+  "menu_all": {
+    "message": "Скачать все ссылки с помощью Vela…"
+  },
+  "popup_connected": {
+    "message": "Подключено"
+  },
+  "popup_disabled": {
+    "message": "Выключено в настройках Vela"
+  },
+  "popup_notRunning": {
+    "message": "Vela закрыта и запустится при необходимости"
+  },
+  "popup_notInstalled": {
+    "message": "Vela не найдена. Установите её и запустите один раз."
+  },
+  "popup_oldExtension": {
+    "message": "Это расширение слишком старое для вашей версии Vela. Обновите его."
+  },
+  "popup_oldApp": {
+    "message": "Ваша версия Vela слишком старая для этого расширения. Обновите её."
+  },
+  "popup_invalid": {
+    "message": "Vela не поняла запрос."
+  },
+  "popup_internal": {
+    "message": "Vela не смогла это сделать. Причина указана в журнале."
+  },
+  "popup_closedPage": {
+    "message": "Браузер не позволяет расширениям читать эту страницу."
+  },
+  "popup_access": {
+    "message": "Разрешить доступ к сайтам"
+  },
+  "popup_catch": {
+    "message": "Перехватывать загрузки"
+  },
+  "popup_site": {
+    "message": "На этом сайте"
+  },
+  "popup_video": {
+    "message": "Скачать видео с этой страницы…"
+  },
+  "popup_found": {
+    "message": "Найдено на этой странице"
+  },
+  "media_stream": {
+    "message": "Поток"
+  },
+  "media_video": {
+    "message": "Видео"
+  },
+  "media_audio": {
+    "message": "Звук"
+  },
+  "video_download": {
+    "message": "Скачать"
+  },
+  "video_hide": {
+    "message": "Скрыть на этой странице"
+  },
+  "popup_pick": {
+    "message": "Выбрать ссылки с этой страницы…"
+  },
+  "popup_open": {
+    "message": "Открыть Vela"
+  },
+  "picker_title": {
+    "message": "Выберите ссылки для загрузки"
+  },
+  "picker_search": {
+    "message": "Поиск ссылок"
+  },
+  "picker_filter": {
+    "message": "Тип"
+  },
+  "picker_all": {
+    "message": "Все"
+  },
+  "picker_pages": {
+    "message": "Страницы и другое"
+  },
+  "picker_every": {
+    "message": "Выбрать все показанные"
+  },
+  "picker_none": {
+    "message": "Здесь нет ссылок"
+  },
+  "picker_queue": {
+    "message": "Очередь"
+  },
+  "picker_mainQueue": {
+    "message": "Основная очередь"
+  },
+  "picker_download": {
+    "message": "Скачать ({count})"
+  },
+  "picker_busy": {
+    "message": "Добавление…"
+  },
+  "picker_added": {
+    "message": "Добавлено: {count}"
+  },
+  "picker_skipped": {
+    "message": "Уже были в списке: {count}"
+  },
+  "category_compressed": {
+    "message": "Архивы"
+  },
+  "category_documents": {
+    "message": "Документы"
+  },
+  "category_music": {
+    "message": "Музыка"
+  },
+  "category_video": {
+    "message": "Видео"
+  },
+  "category_programs": {
+    "message": "Программы"
+  }
+}

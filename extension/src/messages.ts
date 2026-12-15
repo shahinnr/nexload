@@ -82,7 +82,8 @@ export interface Rules {
 
 export interface Status {
   app: string
-  language: 'en' | 'fa'
+  /** One of `languages`, or one that only a newer program knows. */
+  language: string
   rules: Rules
   queues: { id: number; name: string }[]
 }

@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, vi } from 'vitest'
+import type { Language } from './languages'
 import type { Found } from './media'
 import type { Rules } from './messages'
 
@@ -13,6 +14,7 @@ const { extension, hostOf, nameOf, referrerFor, wants } = await import('./rules'
 const { Requests } = await import('./requests')
 const { unique } = await import('./collect')
 const { translate } = await import('./text')
+const { folder, known, languages } = await import('./languages')
 const media = await import('./media')
 const { categoryOf } = await import('./picker')
 
@@ -144,19 +146,26 @@ test('every link appears once, with a text', () => {
   expect(unique(links)).toEqual([{ url: 'https://a/x', text: 'Film' }])
 })
 
-const locale = (language: string) =>
-  JSON.parse(readFileSync(`static/_locales/${language}/messages.json`, 'utf8')) as Record<
+const locale = (language: Language) =>
+  JSON.parse(readFileSync(`static/_locales/${folder(language)}/messages.json`, 'utf8')) as Record<
     string,
     { message: string }
   >
 
-test('both languages say the same things', () => {
-  const [en, fa] = [locale('en'), locale('fa')]
-  expect(Object.keys(fa)).toEqual(Object.keys(en))
+test('all languages say the same things', () => {
+  const en = locale('en')
   const placeholders = (text: string) => [...text.matchAll(/\{\w+\}/g)].map(([match]) => match)
-  for (const [key, { message }] of Object.entries(en)) {
-    expect(placeholders(fa[key]!.message), key).toEqual(placeholders(message))
+  for (const language of languages) {
+    const texts = locale(language)
+    expect(Object.keys(texts)).toEqual(Object.keys(en))
+    for (const [key, { message }] of Object.entries(en)) {
+      expect(placeholders(texts[key]!.message), `${language} ${key}`).toEqual(placeholders(message))
+    }
+    // The limits of the browser and of its store.
+    expect(texts['name']!.message.length, language).toBeLessThanOrEqual(75)
+    expect(texts['description']!.message.length, language).toBeLessThanOrEqual(132)
   }
+  expect([known('pt-PT'), known('zh_TW'), known('pl')]).toEqual(['pt', 'zh', 'en'])
   expect(translate(en)('picker.added', { count: '3' })).toBe('3 added')
 })
 

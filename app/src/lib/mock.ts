@@ -1,8 +1,9 @@
 // A made-up program for working on the design in a normal browser: `pnpm dev`, then open
-// http://localhost:1420. Add ?fa, ?dark, ?empty, ?many, ?quick, ?handoff (with ?quick),
+// http://localhost:1420. Add ?fa, ?lang=de, ?dark, ?color=teal, ?tint, ?glass, ?welcome, ?update, ?empty, ?many, ?quick, ?handoff (with ?quick),
 // ?media (also =missing or =failed) or ?countdown. Not part of the build.
 
 import type { Backend } from './api'
+import type { Lang } from './languages'
 import type {
   Batch,
   Category,
@@ -35,8 +36,14 @@ const category = (id: string, extensions: string): Category => ({
 })
 
 let settings: Settings = {
-  language: options.has('fa') ? 'fa' : 'en',
+  language: options.has('fa') ? 'fa' : ((options.get('lang') ?? 'en') as Lang),
   theme: options.has('dark') ? 'dark' : 'light',
+  color: options.get('color') ?? 'indigo',
+  tint: options.has('tint'),
+  background: options.has('glass') ? 'glass' : 'solid',
+  transparency: Number(options.get('glass') || 80),
+  welcomed: !options.has('welcome'),
+  checkUpdates: true,
   downloadFolder: 'C:\\Users\\Sara\\Downloads',
   closeToTray: true,
   resumeOnStart: true,
@@ -301,6 +308,7 @@ type Args = {
   since: Day
   handoff: number | null
   update: Component['id'] | null
+  on: boolean
 }
 
 function change(ids: number[], values: (d: Download) => Partial<Download>) {
@@ -330,12 +338,19 @@ async function install(update: Component['id'] | null) {
   emit('components', components)
 }
 
+let autostart = false
+
 const commands: Record<string, (args: Args) => unknown> = {
+  autostart: () => autostart,
+  set_autostart: ({ on }) => void (autostart = on),
+  update_state: () => ({ supported: true, version: options.has('update') ? '0.2.0' : null }),
+  check_update: () => ({ supported: true, version: options.has('update') ? '0.2.0' : null }),
+  install_update: () => new Promise((done) => setTimeout(done, 3000)),
   snapshot: () => ({
     appName: 'Vela',
     version: '0.1.0',
     systemLanguage: 'en',
-    mica: false,
+    backdrops: true,
     dnsProviders: {
       Cloudflare: 'https://1.1.1.1/dns-query',
       Google: 'https://8.8.8.8/dns-query',

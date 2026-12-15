@@ -16,6 +16,7 @@
   import StatisticsView from './views/StatisticsView.svelte'
   import TitleBar from './views/TitleBar.svelte'
   import Toasts from './views/Toasts.svelte'
+  import WelcomeDialog from './views/WelcomeDialog.svelte'
 
   const panel = $derived(store.panel)
   let dragging = $state(false)
@@ -115,5 +116,6 @@
 {:else if panel?.name === 'restart'}
   <RestartDialog id={panel.id} onclose={closing('restart')} />
 {/if}
+{#if !store.settings.welcomed && !panel}<WelcomeDialog />{/if}
 {#if store.countdown}<CountdownDialog countdown={store.countdown} />{/if}
 <Toasts />

@@ -19,8 +19,8 @@ use windows_sys::Win32::System::Power::{
     IsPwrHibernateAllowed, IsPwrSuspendAllowed, SetSuspendState,
 };
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW,
-    RegSetKeyValueW,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
+    RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
 };
 use windows_sys::Win32::System::Shutdown::{
     EWX_POWEROFF, ExitWindowsEx, SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_APPLICATION,
@@ -31,24 +31,25 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent,
 };
 use windows_sys::Win32::UI::Shell::{
-    FO_DELETE, FOF_ALLOWUNDO, FOF_NO_UI, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW,
+    DefSubclassProc, FO_DELETE, FOF_ALLOWUNDO, FOF_NO_UI, FOF_WANTNUKEWARNING,
+    RemoveWindowSubclass, SHFILEOPSTRUCTW, SHFileOperationW, SetWindowSubclass,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CREATESTRUCTW, CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetClientRect, GetParent,
     GetWindowLongPtrW, HTMAXBUTTON, HWND_TOP, IsZoomed, LWA_ALPHA, MB_ICONERROR, MB_OK,
     MessageBoxW, PostMessageW, RegisterClassW, SC_MAXIMIZE, SC_RESTORE, SW_HIDE, SW_SHOWNA,
     SWP_NOACTIVATE, SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-    WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND, WNDCLASSW, WS_CHILD, WS_CLIPSIBLINGS,
-    WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
+    WM_NCACTIVATE, WM_NCCREATE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+    WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SYSCOMMAND, WNDCLASSW, WS_CHILD,
+    WS_CLIPSIBLINGS, WS_EX_LAYERED, WS_EX_NOREDIRECTIONBITMAP,
 };
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
-/// Whether the window background can be Mica, which begins with Windows 11.
-pub fn has_mica() -> bool {
+/// Whether windows can show what is behind them, which begins with Windows 11.
+pub fn has_backdrops() -> bool {
     let mut text = [0u16; 16];
     let mut bytes = size_of_val(&text) as u32;
     // `GetVersionEx` lies to programs without a matching manifest; the registry does not.
@@ -69,13 +70,58 @@ pub fn has_mica() -> bool {
     result == 0 && build.is_ok_and(|build| build >= 22_000)
 }
 
-/// Whether Windows itself is shown in Persian.
-pub fn system_is_persian() -> bool {
-    const PERSIAN: u16 = 0x29;
+/// Keeps glass transparent while another window is in front; Windows would make it grey.
+/// Only for the thread that the window belongs to.
+pub fn keep_glass(window: isize, keep: bool) -> io::Result<()> {
+    let window = window as HWND;
+    // SAFETY: the procedure has the right type and lives as long as the program. Removing
+    // one that is not there does no harm, and neither does adding it twice.
+    let done = unsafe {
+        match keep {
+            true => SetWindowSubclass(window, Some(always_active), GLASS, 0),
+            false => {
+                RemoveWindowSubclass(window, Some(always_active), GLASS);
+                1
+            }
+        }
+    };
+    match done {
+        0 => Err(io::Error::other("the window does not accept it")),
+        _ => Ok(()),
+    }
+}
+
+/// Tells our own addition to a window from those of others.
+const GLASS: usize = 1;
+
+unsafe extern "system" fn always_active(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    _: usize,
+    _: usize,
+) -> LRESULT {
+    let wparam = match message {
+        // Only about the looks of the frame. Who gets the keyboard is another message.
+        WM_NCACTIVATE => 1,
+        _ => wparam,
+    };
+    // SAFETY: Windows calls this with a window of the current thread.
+    unsafe {
+        if message == WM_NCDESTROY {
+            RemoveWindowSubclass(window, Some(always_active), GLASS);
+        }
+        DefSubclassProc(window, message, wparam, lparam)
+    }
+}
+
+/// The language in which Windows itself is shown, as a primary language identifier.
+pub fn system_language() -> u16 {
     // SAFETY: no requirements.
     let language = unsafe { GetUserDefaultUILanguage() };
     // The lower ten bits are the language, the others the country.
-    language & 0x3ff == PERSIAN
+    language & 0x3ff
 }
 
 /// Changes whenever somebody copies something.
@@ -167,7 +213,8 @@ pub fn set_registry_default(key: &str, value: &str) -> io::Result<()> {
     set_registry_text(key, None, value)
 }
 
-fn set_registry_text(key: &str, name: Option<&str>, value: &str) -> io::Result<()> {
+/// Sets a value of a key of the current user. `None` is the unnamed one.
+pub fn set_registry_text(key: &str, name: Option<&str>, value: &str) -> io::Result<()> {
     let key = wide(key);
     let name = name.map(wide);
     let value = wide(value);
@@ -184,6 +231,55 @@ fn set_registry_text(key: &str, name: Option<&str>, value: &str) -> io::Result<(
     };
     match result {
         0 => Ok(()),
+        code => Err(io::Error::from_raw_os_error(code as i32)),
+    }
+}
+
+/// A text of the current user. Longer ones than paths are not expected.
+pub fn registry_text(key: &str, name: &str) -> Option<String> {
+    let mut text = [0u16; 1024];
+    let mut bytes = size_of_val(&text) as u32;
+    // SAFETY: the buffer is as long as `bytes` says.
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            RRF_RT_REG_SZ,
+            null_mut(),
+            text.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    let length = text.iter().position(|&c| c == 0).unwrap_or(text.len());
+    (result == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&text[..length]))
+}
+
+/// The first byte of a binary value of the current user.
+pub fn registry_first_byte(key: &str, name: &str) -> Option<u8> {
+    let mut data = [0u8; 64];
+    let mut bytes = data.len() as u32;
+    // SAFETY: the buffer is as long as `bytes` says.
+    let result = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(key).as_ptr(),
+            wide(name).as_ptr(),
+            RRF_RT_REG_BINARY,
+            null_mut(),
+            data.as_mut_ptr().cast(),
+            &mut bytes,
+        )
+    };
+    (result == ERROR_SUCCESS && bytes > 0).then_some(data[0])
+}
+
+/// Deletes one value of a key of the current user, if it exists.
+pub fn delete_registry_value(key: &str, name: &str) -> io::Result<()> {
+    let (key, name) = (wide(key), wide(name));
+    // SAFETY: the names end with a zero.
+    match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr()) } {
+        ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
         code => Err(io::Error::from_raw_os_error(code as i32)),
     }
 }

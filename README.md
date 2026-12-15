@@ -1,10 +1,18 @@
 # Vela
 
-A download manager for Windows. Work in progress: the download engine, the desktop app with
-queues and schedules, a browser extension, videos and a command line tool exist; the phone is
-still to come. See [`SPEC.md`](SPEC.md) for the goal,
-[`docs/PLAN.md`](docs/PLAN.md) for progress and
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it works.
+A download manager for Windows that is fast, calm to look at, and careful with your files.
+
+- Finds the best number of connections for each server, and continues after any interruption.
+- Uses several internet connections at once, and makes room for other programs.
+- Takes over downloads and videos from Chrome, Edge and Firefox.
+- Queues, schedules, categories, checksums, single files out of remote ZIP archives.
+- Light, dark, ten colours, and a glass look. Ten languages, including right-to-left.
+- No account, no advertising, nothing collected.
+
+The [user guide](docs/USER_GUIDE.md) explains how to use it. The rest of this page is for
+building it. See [`SPEC.md`](SPEC.md) for the goal, [`docs/PLAN.md`](docs/PLAN.md) for progress
+(the phone companion is postponed) and [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it
+works.
 
 ## Requirements
 
@@ -22,19 +30,7 @@ pnpm tauri dev
 ```
 
 `pnpm tauri build` makes `target\release\vela.exe` and an installer in
-`target\release\bundle\nsis`. The installer is not signed yet, so Windows warns about it.
-
-| Keys | Action |
-|------|--------|
-| Ctrl+Shift+D, in any program | Add the link in the clipboard (can be changed) |
-| Ctrl+N or Ctrl+V | Add a link |
-| Ctrl+K | Commands and downloads |
-| Ctrl+F | Search |
-| Ctrl+, | Settings |
-| Space, Enter, Delete | Pause or resume, open or show details, remove |
-
-Links can also be dropped onto the window. *Add several links* takes any text or text file with
-links in it, and patterns such as `https://example.com/file[001-100].zip`.
+`target\release\bundle\nsis`. For a release, see [below](#releases).
 
 Closing the window leaves the program running next to the clock. Its data is in
 `%LOCALAPPDATA%\Vela`; the environment variable `VELA_DATA_DIR` selects another folder, for
@@ -42,37 +38,13 @@ trying things out without touching your own list.
 
 To work on the design without the Rust part, run `pnpm dev` and open
 <http://localhost:1420>. It shows made-up downloads; add `?fa`, `?dark`, `?many`, `?empty`,
-`?quick`, `?quick&handoff`, `?media`, `?media=missing`, `?media=failed` or `?countdown` to the
-address.
-
-## Videos
-
-Move the mouse over a video in the browser and click *Download*, or choose one in the popup of the
-extension. Without the extension, add the address of the page as a link and choose *Look for
-videos*. Vela then lists the qualities, sound only, and subtitles.
-
-The first time, Vela asks to download three free programs (about 100 MB): yt-dlp, ffmpeg and Deno.
-Their versions and updates are in the settings under *Video*. If a site stops working, an update
-of yt-dlp usually helps.
-
-Copy-protected videos and live broadcasts cannot be downloaded. Some sites, and at times YouTube,
-only work if you are signed in there in your browser; use the button of the extension then.
+`?quick`, `?quick&handoff`, `?media`, `?media=missing`, `?media=failed`, `?countdown`,
+`?welcome`, `?update`, `?lang=de`, `?color=teal`, `?tint` or `?glass=80` to the address.
 
 ## The browser extension
 
-It passes downloads from Chrome, Edge and Firefox to Vela, with the cookies they need. The
-installer brings it along. It is not in the browsers' stores yet, so it has to be loaded once:
-in Vela, open *Settings*, *Browser*, choose the browser and follow the steps there. Firefox
-accepts it only until it is closed.
-
-- Click a link as usual: Vela asks where to put the file. Hold Alt to leave it to the browser.
-- Right-click a link, or the page for all of its links.
-- The button in the toolbar turns it off, for one site or everywhere.
-- If a link has expired, choose *Refresh link* in Vela and click the download on the page again.
-
-**Other download managers** such as IDM also catch downloads, some of them before the browser
-itself sees them. Then neither the browser nor Vela gets the file. Turn off their browser
-integration to use Vela.
+It is not in the browsers' stores yet, so it has to be loaded once; *Settings*, *Browser* in Vela
+shows how. Firefox accepts it only until it is closed.
 
 To build the extension alone, run `pnpm install` and `pnpm build` in `extension`; the result is
 in `extension\dist`. `pnpm tauri build` does both. A program that was not installed
@@ -135,3 +107,62 @@ pnpm test
 `vela-cli bench` compares connection strategies on simulated servers; results are in
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). What has to be tested by hand is described in
 [`docs/TESTING.md`](docs/TESTING.md).
+
+## Releases
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\release.ps1
+```
+
+makes the installer and the portable zip in `target\release\bundle\vela`. The version is in
+[`Cargo.toml`](Cargo.toml).
+
+### Updates
+
+Copies made as above do not look for updates. To make ones that do:
+
+1. Once, create a pair of keys **outside of this folder**, and choose a password:
+
+   ```powershell
+   cd app; pnpm tauri signer generate -w $HOME\vela-update.key
+   ```
+
+   Keep the private key and its password safe, with a copy. Whoever has them can install anything
+   on the computers of your users. If you lose them, existing copies can never be updated again.
+
+2. Build with the address where the files will be, which has to start with `https://`:
+
+   ```powershell
+   $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = '<password>'
+   .\scripts\release.ps1 -UpdateUrl https://example.com/vela -KeyFile $HOME\vela-update.key -Notes 'What is new'
+   ```
+
+3. Put the files from `target\release\bundle\vela` there. `latest.json` comes last, because that
+   is where Vela looks once a day.
+
+For GitHub, use `https://github.com/<owner>/<repository>/releases/latest/download` as the address
+and attach the files to a release. The repository has to be public.
+
+### The warning of Windows
+
+Installers without a code signing certificate make Windows SmartScreen say "Windows protected
+your PC". The key for updates above does not change that. To sign the installer:
+
+1. Get a certificate for code signing, for example from Azure Artifact Signing (formerly Trusted
+   Signing) or from a certificate authority. The prices and who can get one differ.
+2. Tell Tauri how to sign, in a file outside of this repository, for example for a certificate in
+   the store of Windows:
+
+   ```json
+   { "bundle": { "windows": {
+     "certificateThumbprint": "<thumbprint>",
+     "digestAlgorithm": "sha256",
+     "timestampUrl": "http://timestamp.digicert.com"
+   } } }
+   ```
+
+   Other ways use `signCommand`, see
+   [Tauri's guide](https://v2.tauri.app/distribute/sign/windows/).
+3. Add `-Config <that file>` to the command above.
+
+Even then, the warning only goes away when enough people have used the program.

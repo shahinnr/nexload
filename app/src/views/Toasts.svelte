@@ -27,7 +27,7 @@
 >
   {#each store.toasts as toast (toast.id)}
     <div
-      class="pointer-events-auto flex animate-[rise_160ms_ease-out] items-center gap-3 rounded-xl border border-line bg-raised py-2 ps-3.5 pe-2 shadow-float"
+      class="pointer-events-auto flex animate-[rise_160ms_ease-out] items-center gap-3 rounded-xl sheet py-2 ps-3.5 pe-2"
     >
       <span class="size-2 shrink-0 rounded-full {tones[toast.kind]}"></span>
       <div class="min-w-0 flex-1 py-1">

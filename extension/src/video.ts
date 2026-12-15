@@ -1,6 +1,7 @@
 // The button that appears on a video while the mouse moves over it.
 
 import { api } from './browser'
+import { direction } from './languages'
 import { isExcluded } from './rules'
 import { state, onChange, type State } from './state'
 
@@ -185,7 +186,7 @@ class VideoButton {
       this.label.textContent = download
       this.close.title = hide
       this.close.ariaLabel = hide
-      this.host.dir = language === 'fa' ? 'rtl' : 'ltr'
+      this.host.dir = direction(language)
       this.video = video
       if (!this.host.isConnected) document.documentElement.append(this.host)
       // Once more, so that it is above what has come in the meantime.

@@ -1,0 +1,131 @@
+{
+  "name": {
+    "message": "Vela – डाउनलोड मैनेजर"
+  },
+  "description": {
+    "message": "डाउनलोड आपके कंप्यूटर के डाउनलोड मैनेजर Vela को सौंपता है।"
+  },
+  "menu_link": {
+    "message": "Vela से डाउनलोड करें"
+  },
+  "menu_all": {
+    "message": "सभी लिंक Vela से डाउनलोड करें…"
+  },
+  "popup_connected": {
+    "message": "कनेक्ट है"
+  },
+  "popup_disabled": {
+    "message": "Vela की सेटिंग में बंद है"
+  },
+  "popup_notRunning": {
+    "message": "Vela बंद है और ज़रूरत पड़ने पर शुरू होता है"
+  },
+  "popup_notInstalled": {
+    "message": "Vela नहीं मिला। इसे इंस्टॉल करके एक बार शुरू करें।"
+  },
+  "popup_oldExtension": {
+    "message": "यह एक्सटेंशन आपके Vela के लिए बहुत पुराना है। इसे अपडेट करें।"
+  },
+  "popup_oldApp": {
+    "message": "आपका Vela इस एक्सटेंशन के लिए बहुत पुराना है। उसे अपडेट करें।"
+  },
+  "popup_invalid": {
+    "message": "Vela अनुरोध समझ नहीं पाया।"
+  },
+  "popup_internal": {
+    "message": "Vela यह नहीं कर सका। कारण उसके लॉग में है।"
+  },
+  "popup_closedPage": {
+    "message": "ब्राउज़र एक्सटेंशन को यह पेज पढ़ने नहीं देता।"
+  },
+  "popup_access": {
+    "message": "वेबसाइटों तक पहुँच की अनुमति दें"
+  },
+  "popup_catch": {
+    "message": "डाउनलोड सँभालें"
+  },
+  "popup_site": {
+    "message": "इस साइट पर"
+  },
+  "popup_video": {
+    "message": "इस पेज का वीडियो डाउनलोड करें…"
+  },
+  "popup_found": {
+    "message": "इस पेज पर मिला"
+  },
+  "media_stream": {
+    "message": "स्ट्रीम"
+  },
+  "media_video": {
+    "message": "वीडियो"
+  },
+  "media_audio": {
+    "message": "आवाज़"
+  },
+  "video_download": {
+    "message": "डाउनलोड करें"
+  },
+  "video_hide": {
+    "message": "इस पेज पर छिपाएँ"
+  },
+  "popup_pick": {
+    "message": "इस पेज से लिंक चुनें…"
+  },
+  "popup_open": {
+    "message": "Vela खोलें"
+  },
+  "picker_title": {
+    "message": "डाउनलोड के लिए लिंक चुनें"
+  },
+  "picker_search": {
+    "message": "लिंक खोजें"
+  },
+  "picker_filter": {
+    "message": "प्रकार"
+  },
+  "picker_all": {
+    "message": "सभी"
+  },
+  "picker_pages": {
+    "message": "पेज और अन्य"
+  },
+  "picker_every": {
+    "message": "दिखाए गए सभी चुनें"
+  },
+  "picker_none": {
+    "message": "यहाँ कोई लिंक नहीं है"
+  },
+  "picker_queue": {
+    "message": "कतार"
+  },
+  "picker_mainQueue": {
+    "message": "मुख्य कतार"
+  },
+  "picker_download": {
+    "message": "डाउनलोड करें ({count})"
+  },
+  "picker_busy": {
+    "message": "जोड़े जा रहे हैं…"
+  },
+  "picker_added": {
+    "message": "{count} जोड़े गए"
+  },
+  "picker_skipped": {
+    "message": "{count} सूची में पहले से थे"
+  },
+  "category_compressed": {
+    "message": "संपीड़ित"
+  },
+  "category_documents": {
+    "message": "दस्तावेज़"
+  },
+  "category_music": {
+    "message": "संगीत"
+  },
+  "category_video": {
+    "message": "वीडियो"
+  },
+  "category_programs": {
+    "message": "प्रोग्राम"
+  }
+}

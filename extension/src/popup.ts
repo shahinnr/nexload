@@ -2,6 +2,7 @@
 
 import { AppError, withApp } from './app'
 import { api } from './browser'
+import { tag } from './languages'
 import type { Ask, Reason } from './messages'
 import { mediaOf, offerFrom, type Found } from './media'
 import { pickFrom } from './menus'
@@ -60,7 +61,7 @@ async function showMedia() {
   if (tab?.id === undefined) return
   const { found } = await mediaOf(tab.id)
   const language = await currentLanguage()
-  const megabytes = new Intl.NumberFormat(language, {
+  const megabytes = new Intl.NumberFormat(tag(language), {
     style: 'unit',
     unit: 'megabyte',
     maximumFractionDigits: 1,

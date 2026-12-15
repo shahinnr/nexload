@@ -53,81 +53,83 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && close()} />
 
-<form
-  {@attach listen}
-  class="flex h-full flex-col bg-surface"
-  onsubmit={(e) => {
-    e.preventDefault()
-    void submit()
-  }}
->
-  <header data-tauri-drag-region class="flex h-11 shrink-0 items-center gap-2.5 ps-4 pe-2">
-    <span class="pointer-events-none flex flex-1 items-center gap-2.5 text-sm font-semibold">
-      <Logo />{t(handoff ? 'quick.browser' : 'quick.title')}
-      {#if handoff?.more}
-        <span class="rounded-full bg-accent-soft px-2 text-xs font-medium text-accent">
-          {t('quick.more', { count: number(handoff.more) })}
-        </span>
-      {/if}
-    </span>
-    <IconButton icon={X} label={t('action.close')} onclick={close} />
-  </header>
-  <div class="flex-1 space-y-2.5 px-4 pt-1">
-    <input
-      bind:this={field}
-      dir="ltr"
-      class="field h-10! text-lg!"
-      spellcheck="false"
-      aria-label={t('add.url')}
-      placeholder={t('add.url.placeholder')}
-      value={form.url}
-      oninput={(e) => form.setUrl(e.currentTarget.value)}
-    />
-    <p role="status" class="flex min-h-5 items-center gap-2 text-sm text-muted">
-      {#if form.checking}
-        <LoaderCircle size={14} class="animate-spin" aria-hidden />{t('add.checking')}
-      {:else if form.failure}
-        <span class="line-clamp-2 leading-tight" title={form.failure.message}>
-          <span class="text-bad">{store.explain(form.failure)}</span>
-          {store.advise(form.failure)}
-        </span>
-      {:else if form.file?.page}
-        <span class="min-w-0 flex-1 truncate">{t('add.page')}</span>
-        <button
-          type="button"
-          class="shrink-0 rounded font-medium text-accent hover:underline"
-          onclick={look}
-        >
-          {t('add.page.look')}
-        </button>
-      {:else if form.file}
-        <span dir="auto" class="truncate text-text">{form.file.name}</span>
-        <span class="shrink-0 tabular-nums">
-          {form.file.total === null ? t('status.unknownSize') : size(form.file.total)}
-        </span>
-      {/if}
-    </p>
-    {#if !form.duplicate}
-      <FolderField
-        label={t('add.folder')}
-        value={form.directory}
-        placeholder={form.folder}
-        onbrowse={() => form.browse()}
-        onchange={(folder) => (form.directory = folder)}
+<main class="h-full">
+  <form
+    {@attach listen}
+    class="flex h-full flex-col bg-surface"
+    onsubmit={(e) => {
+      e.preventDefault()
+      void submit()
+    }}
+  >
+    <header data-tauri-drag-region class="flex h-11 shrink-0 items-center gap-2.5 ps-4 pe-2">
+      <h1 class="pointer-events-none flex flex-1 items-center gap-2.5 text-sm font-semibold">
+        <Logo />{t(handoff ? 'quick.browser' : 'quick.title')}
+        {#if handoff?.more}
+          <span class="rounded-full bg-accent-soft px-2 text-xs font-medium text-accent">
+            {t('quick.more', { count: number(handoff.more) })}
+          </span>
+        {/if}
+      </h1>
+      <IconButton icon={X} label={t('action.close')} onclick={close} />
+    </header>
+    <div class="flex-1 space-y-2.5 px-4 pt-1">
+      <input
+        bind:this={field}
+        dir="ltr"
+        class="field h-10! text-lg!"
+        spellcheck="false"
+        aria-label={t('add.url')}
+        placeholder={t('add.url.placeholder')}
+        value={form.url}
+        oninput={(e) => form.setUrl(e.currentTarget.value)}
       />
-    {/if}
-  </div>
-  <footer class="flex justify-end gap-2 px-4 pt-2 pb-4">
-    {#if form.duplicate}
-      <DuplicateQuestion {form} ondone={close} />
-    {:else}
-      <Button disabled={!form.valid || form.busy} onclick={() => submit(false)}>
-        {t('add.later')}
-      </Button>
-      <Button kind="primary" type="submit" disabled={!form.valid || form.busy}>
-        {t('add.start')}
-      </Button>
-    {/if}
-  </footer>
-</form>
+      <p role="status" class="flex min-h-5 items-center gap-2 text-sm text-muted">
+        {#if form.checking}
+          <LoaderCircle size={14} class="animate-spin" aria-hidden />{t('add.checking')}
+        {:else if form.failure}
+          <span class="line-clamp-2 leading-tight" title={form.failure.message}>
+            <span class="text-bad">{store.explain(form.failure)}</span>
+            {store.advise(form.failure)}
+          </span>
+        {:else if form.file?.page}
+          <span class="min-w-0 flex-1 truncate">{t('add.page')}</span>
+          <button
+            type="button"
+            class="shrink-0 rounded font-medium text-accent hover:underline"
+            onclick={look}
+          >
+            {t('add.page.look')}
+          </button>
+        {:else if form.file}
+          <span dir="auto" class="truncate text-text">{form.file.name}</span>
+          <span class="shrink-0 tabular-nums">
+            {form.file.total === null ? t('status.unknownSize') : size(form.file.total)}
+          </span>
+        {/if}
+      </p>
+      {#if !form.duplicate}
+        <FolderField
+          label={t('add.folder')}
+          value={form.directory}
+          placeholder={form.folder}
+          onbrowse={() => form.browse()}
+          onchange={(folder) => (form.directory = folder)}
+        />
+      {/if}
+    </div>
+    <footer class="flex justify-end gap-2 px-4 pt-2 pb-4">
+      {#if form.duplicate}
+        <DuplicateQuestion {form} ondone={close} />
+      {:else}
+        <Button disabled={!form.valid || form.busy} onclick={() => submit(false)}>
+          {t('add.later')}
+        </Button>
+        <Button kind="primary" type="submit" disabled={!form.valid || form.busy}>
+          {t('add.start')}
+        </Button>
+      {/if}
+    </footer>
+  </form>
+</main>
 <Toasts />

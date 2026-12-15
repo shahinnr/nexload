@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_opener::OpenerExt;
 use vela_engine::{DownloadId, Engine, State};
@@ -17,6 +17,7 @@ use crate::hub::Hub;
 use crate::media::Wishes;
 use crate::power::Power;
 use crate::settings::Settings;
+use crate::update::Updates;
 use crate::{after, clipboard, native, tray, windows};
 
 /// Name under which the active downloads are saved.
@@ -35,6 +36,7 @@ pub struct Backend {
     pub handoffs: Handoffs,
     pub components: Arc<Components>,
     pub wishes: Wishes,
+    pub updates: Updates,
     /// Present while copied links are watched for.
     clipboard: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
@@ -59,6 +61,7 @@ impl Backend {
             handoffs: Handoffs::default(),
             components,
             wishes: Wishes::default(),
+            updates: Updates::default(),
             clipboard: Mutex::default(),
         }
     }
@@ -95,12 +98,8 @@ impl Backend {
             .settings
             .write()
             .unwrap_or_else(PoisonError::into_inner) = new.clone();
-        if new.theme != old.theme {
-            for window in app.webview_windows().values() {
-                window
-                    .set_theme(new.theme.for_window())
-                    .map_err(UiError::internal)?;
-            }
+        if (new.theme, new.background) != (old.theme, old.background) {
+            windows::dress(app, &new).map_err(UiError::internal)?;
         }
         tray::refresh(app);
         self.watch_clipboard(app);

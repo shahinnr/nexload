@@ -4,6 +4,7 @@
   import Check from '@lucide/svelte/icons/circle-check'
   import CirclePause from '@lucide/svelte/icons/circle-pause'
   import CircleX from '@lucide/svelte/icons/circle-x'
+  import Gift from '@lucide/svelte/icons/gift'
   import Hourglass from '@lucide/svelte/icons/hourglass'
   import Layers from '@lucide/svelte/icons/layers'
   import ListOrdered from '@lucide/svelte/icons/list-ordered'
@@ -99,6 +100,16 @@
     <p class="flex items-center gap-2 px-2.5 pt-2 pb-2 text-sm tabular-nums" aria-live="off">
       <ArrowDownToLine size={14} class="text-accent" aria-hidden />{speed(store.speed)}
     </p>
+  {/if}
+  {#if store.update.version}
+    <button
+      type="button"
+      class="mb-1 flex min-h-8 w-full shrink-0 items-center gap-2.5 rounded-lg bg-accent-soft px-2.5 py-1.5 text-start text-sm text-accent"
+      onclick={() => (store.panel = { name: 'settings', page: 'advanced' })}
+    >
+      <Gift size={16} class="shrink-0" aria-hidden />
+      {t('update.available', { version: store.update.version })}
+    </button>
   {/if}
   <button
     type="button"

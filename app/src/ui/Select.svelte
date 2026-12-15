@@ -18,7 +18,7 @@
     {...rest}
   >
     {#each options as [option, text] (option)}
-      <option value={option} selected={option === value} class="bg-raised">{text}</option>
+      <option value={option} selected={option === value} class="bg-paper">{text}</option>
     {/each}
   </select>
   <ChevronDown

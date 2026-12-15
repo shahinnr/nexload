@@ -15,8 +15,8 @@ until the milestone status table says so.
 | 4 | Management | Done (2026-12-14), except what `TESTING.md` lists under "Management" |
 | 5 | Browser integration | Done (2026-12-15), except what `TESTING.md` lists under "Browsers" |
 | 6 | Media | Done (2026-12-15), except what `TESTING.md` lists under "Videos" |
-| 7 | Phone companion | Not started |
-| 8 | Polish and release | Not started |
+| 7 | Phone companion | Postponed at the request of the owner (2026-12-15) |
+| 8 | Polish and release | Done (2026-12-15), except what `TESTING.md` lists under "Release" |
 
 ## Architecture
 
@@ -221,6 +221,17 @@ stores assign have to be added to `crates/ipc`, and Firefox's store asks for
 
 Not in M6: whole playlists and channels, live broadcasts, and copy-protected videos. The last
 will never be supported.
+
+## Milestone 8 in steps
+
+1. Ten languages, in the app and in the extension.
+2. Themes: colours, and a window of glass.
+3. Introduction at the first start; starting with Windows.
+4. Signed updates, and a script that builds a release.
+5. Performance, accessibility and error messages.
+6. Portable version, installer, user guide and README.
+
+Languages and themes go beyond the spec, at the request of the owner.
 
 ## Later milestones
 

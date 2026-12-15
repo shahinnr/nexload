@@ -14,6 +14,7 @@ import type {
   Settings,
   Snapshot,
   Update,
+  UpdateState,
 } from './types'
 
 /** Seconds of speed history in the detail panel. */
@@ -118,6 +119,7 @@ class Store {
   settings = $state.raw() as Settings
   queues = $state.raw<Queue[]>([])
   countdown = $state.raw<Countdown | null>(null)
+  update = $state.raw<UpdateState>({ supported: false, version: null })
 
   private items = new Map<number, Item>()
   /** Newest first. */
@@ -220,6 +222,10 @@ class Store {
     await events.queues((queues) => this.useQueues(queues))
     await events.countdown((countdown) => (this.countdown = countdown))
     await this.reload()
+    if (label === 'main') {
+      await events.updateFound((state) => (this.update = state))
+      this.update = await api.updateState()
+    }
     deliver = (update) => this.receive(update)
     waiting.forEach(deliver)
   }

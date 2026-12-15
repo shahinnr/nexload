@@ -17,8 +17,14 @@
   }
   let { title, onclose, size = 'w-[30rem]', children, footer, onsubmit }: Props = $props()
 
+  let heading: HTMLElement
+
   function open(dialog: HTMLDialogElement) {
     dialog.showModal()
+    // Without a field that wants the keyboard, start at the title and not at "Close".
+    if (!dialog.querySelector('[autofocus]') && document.activeElement?.closest('header')) {
+      heading.focus()
+    }
   }
 </script>
 
@@ -27,7 +33,7 @@
   {onclose}
   onclick={(e) => e.target === e.currentTarget && e.currentTarget.close()}
   aria-label={title}
-  class="m-auto max-h-[calc(100vh-4rem)] overflow-hidden max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-raised shadow-float backdrop:bg-[oklch(0_0_0/0.35)] open:animate-[rise_160ms_ease-out] open:backdrop:animate-[fade_160ms] {size}"
+  class="m-auto max-h-[calc(100vh-4rem)] overflow-hidden max-w-[calc(100vw-2rem)] rounded-2xl sheet backdrop:bg-[oklch(0_0_0/0.35)] open:animate-[rise_160ms_ease-out] open:backdrop:animate-[fade_160ms] {size}"
 >
   <form
     method="dialog"
@@ -38,7 +44,7 @@
     }}
   >
     <header class="flex items-center justify-between ps-5 pe-3 pt-3.5 pb-1">
-      <h2 class="text-lg font-semibold">{title}</h2>
+      <h2 bind:this={heading} tabindex="-1" class="text-lg font-semibold outline-none">{title}</h2>
       <IconButton
         icon={X}
         label={t('action.close')}
