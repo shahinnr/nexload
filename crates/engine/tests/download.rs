@@ -49,6 +49,23 @@ impl Bench {
         Self { dir, engine }
     }
 
+    /// Ends the engine and opens its database with a new one.
+    async fn reopen(self) -> Self {
+        self.engine.shutdown().await;
+        let Self { dir, engine } = self;
+        drop(engine);
+        let mut config = EngineConfig::new(dir.path().join("test.db"));
+        config.proxy = ProxySetting::Direct;
+        let engine = loop {
+            // The database closes shortly after the last handle is gone.
+            match Engine::open(config.clone()).await {
+                Ok(engine) => break engine,
+                Err(_) => sleep(Duration::from_millis(20)).await,
+            }
+        };
+        Self { dir, engine }
+    }
+
     fn folder(&self) -> PathBuf {
         self.dir.path().join("out")
     }
@@ -347,19 +364,7 @@ async fn resumes_with_a_new_engine() {
         bench.engine.start(id).await.unwrap_err().kind,
         ErrorKind::InvalidState
     );
-    let Bench { dir, engine } = bench;
-    drop(engine);
-
-    let mut config = EngineConfig::new(dir.path().join("test.db"));
-    config.proxy = ProxySetting::Direct;
-    let engine = loop {
-        // The database closes shortly after the last handle is gone.
-        match Engine::open(config.clone()).await {
-            Ok(engine) => break engine,
-            Err(_) => sleep(Duration::from_millis(20)).await,
-        }
-    };
-    let bench = Bench { dir, engine };
+    let bench = bench.reopen().await;
     assert!(bench.engine.get(id).await.unwrap().downloaded >= 2 * MB);
     assert_complete(&bench.run(id).await, &spec);
 }
@@ -498,6 +503,39 @@ async fn cookies_are_sent_but_not_to_other_hosts() {
     assert_complete(&bench.run(id).await, &spec);
     let id = bench.add_with(&other_host, |r| r.headers = cookie()).await;
     assert_failed(&bench.run(id).await, ErrorKind::HttpStatus);
+}
+
+#[tokio::test]
+async fn cookies_survive_a_restart_but_not_the_download() {
+    let server = TestServer::start().await;
+    let mut spec = FileSpec::new(4 * MB);
+    spec.connection_bps = Some(MB);
+    spec.require_cookie = Some("session=secret".into());
+    let url = server.add("/private.bin", spec.clone());
+    let bench = Bench::new().await;
+    let cookie = vec![("Cookie".to_owned(), "session=secret".to_owned())];
+    let id = bench.add_with(&url, |r| r.headers = cookie).await;
+    bench.engine.start(id).await.unwrap();
+    bench.reached(id, MB).await;
+    let bench = bench.reopen().await;
+    assert_complete(&bench.run(id).await, &spec);
+    // Nothing is left for downloading it once more.
+    bench.engine.restart(id).await.unwrap();
+    assert_failed(&bench.settled(id).await, ErrorKind::HttpStatus);
+
+    bench.engine.shutdown().await;
+    let Bench { dir, engine } = bench;
+    drop(engine);
+    let database = dir.path().join("test.db");
+    let bytes = loop {
+        // Locked until the engine is gone.
+        match std::fs::read(&database) {
+            Ok(bytes) => break bytes,
+            Err(_) => sleep(Duration::from_millis(20)).await,
+        }
+    };
+    let contains = |text: &[u8]| bytes.windows(text.len()).any(|w| w == text);
+    assert!(contains(b"/private.bin") && !contains(b"session=secret"));
 }
 
 #[tokio::test]
@@ -750,6 +788,12 @@ impl Platform for FakePlatform {
     }
     fn received_bytes(&self) -> Option<u64> {
         None
+    }
+    fn protect(&self, data: &[u8]) -> io::Result<Vec<u8>> {
+        NativePlatform.protect(data)
+    }
+    fn unprotect(&self, data: &[u8]) -> io::Result<Vec<u8>> {
+        NativePlatform.unprotect(data)
     }
     fn local_time(&self) -> DateTime {
         let minutes = self.clock.load(Ordering::SeqCst) as u16;

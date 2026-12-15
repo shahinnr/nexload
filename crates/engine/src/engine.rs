@@ -110,7 +110,8 @@ pub struct AddDownload {
     pub speed_limit: Option<u64>,
     /// Extra request headers such as `Referer` or `Cookie`.
     ///
-    /// Cookies and authorization are kept in memory only, not in the database.
+    /// Cookies and authorization are stored encrypted, and only until the download is
+    /// complete.
     pub headers: Vec<(String, String)>,
     /// More addresses of the same file. They do not get to see private headers.
     pub mirrors: Vec<String>,
@@ -179,7 +180,6 @@ struct Inner {
     smart_limit: Arc<SpeedLimiter>,
     /// Active downloads. Holding this lock prevents any download from starting or ending.
     running: Mutex<HashMap<DownloadId, Running>>,
-    secrets: Mutex<HashMap<DownloadId, Vec<(String, String)>>>,
     closing: AtomicBool,
     /// Whether waiting downloads get started.
     queues_on: AtomicBool,
@@ -253,7 +253,6 @@ impl Engine {
             network,
             events: broadcast::channel(1024).0,
             running: Mutex::default(),
-            secrets: Mutex::default(),
             closing: AtomicBool::new(false),
             queues_on: AtomicBool::new(false),
             queues_changed: queues_changed.clone(),
@@ -434,7 +433,7 @@ impl Engine {
             })
             .await?;
         if !secret.is_empty() {
-            inner.secrets.lock().await.insert(id, secret);
+            inner.keep_secrets(id, &secret).await?;
         }
         let _ = inner.events.send(Event::Added { id });
         Ok(id)
@@ -522,9 +521,7 @@ impl Engine {
             return Err(already_complete());
         }
         let mut headers = record.headers;
-        if let Some(secret) = inner.secrets.lock().await.get(&id) {
-            headers.extend(secret.iter().cloned());
-        }
+        headers.extend(inner.secrets(id).await?);
         let headers = parse_headers(&headers)?;
         inner.change_state(id, State::Active, None).await?;
 
@@ -593,8 +590,10 @@ impl Engine {
                 }
             };
             let mut running = inner.running.lock().await;
-            if state == State::Completed {
-                inner.secrets.lock().await.remove(&id);
+            if state == State::Completed
+                && let Err(error) = inner.store.set_secrets(id, None).await
+            {
+                tracing::error!(id, %error, "cannot delete the cookies of a download");
             }
             if let Err(error) = inner.change_state(id, state, error).await {
                 tracing::error!(id, %error, "cannot save the state of a download");
@@ -656,7 +655,6 @@ impl Engine {
         let record = self.inner.store.get(id).await?;
         delete_partial_file(&record)?;
         self.inner.store.remove(id).await?;
-        self.inner.secrets.lock().await.remove(&id);
         let _ = self.inner.events.send(Event::Removed { id });
         Ok(())
     }
@@ -720,7 +718,7 @@ impl Engine {
             .store
             .set_address(id, url, &public, validators, host)
             .await?;
-        inner.secrets.lock().await.insert(id, secret);
+        inner.keep_secrets(id, &secret).await?;
         self.start_or_wait(&mut running, id).await
     }
 
@@ -1134,6 +1132,36 @@ async fn keep_house(inner: Weak<Inner>) {
 }
 
 impl Inner {
+    /// Saves cookies and logins so that the download can go on after a restart. `secrets`
+    /// replace those from before.
+    async fn keep_secrets(&self, id: DownloadId, secrets: &[(String, String)]) -> Result<()> {
+        let hidden = if secrets.is_empty() {
+            None
+        } else {
+            let json = serde_json::to_vec(secrets)
+                .map_err(|e| Error::new(ErrorKind::InvalidInput, e.to_string()))?;
+            Some(self.config.platform.protect(&json).map_err(|e| {
+                Error::new(ErrorKind::Database, format!("cannot encrypt cookies: {e}"))
+            })?)
+        };
+        self.store.set_secrets(id, hidden).await
+    }
+
+    async fn secrets(&self, id: DownloadId) -> Result<Vec<(String, String)>> {
+        let Some(hidden) = self.store.secrets(id).await? else {
+            return Ok(Vec::new());
+        };
+        let json = self.config.platform.unprotect(&hidden);
+        Ok(json
+            .map_err(|e| e.to_string())
+            .and_then(|json| serde_json::from_slice(&json).map_err(|e| e.to_string()))
+            .unwrap_or_else(|error| {
+                // From another computer, for example. The server will say if it matters.
+                tracing::warn!(id, %error, "the saved cookies cannot be read");
+                Vec::new()
+            }))
+    }
+
     fn lock_smart(&self) -> std::sync::MutexGuard<'_, Option<Smart>> {
         lock(&self.smart)
     }

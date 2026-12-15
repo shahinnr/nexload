@@ -1,6 +1,6 @@
 // A made-up program for working on the design in a normal browser: `pnpm dev`, then open
-// http://localhost:1420. Add ?fa, ?dark, ?empty, ?many, ?quick or ?countdown. Not part of the
-// build.
+// http://localhost:1420. Add ?fa, ?dark, ?empty, ?many, ?quick, ?handoff (with ?quick) or
+// ?countdown. Not part of the build.
 
 import type { Backend } from './api'
 import type {
@@ -9,6 +9,7 @@ import type {
   Day,
   Details,
   Download,
+  Handoff,
   Outcome,
   Queue,
   QueueSettings,
@@ -65,7 +66,25 @@ let settings: Settings = {
   sortByType: true,
   after: { scan: false, extract: false, deleteArchive: false, openFile: false, openFolder: false },
   watchClipboard: false,
+  browser: {
+    capture: true,
+    ask: true,
+    files: 'categories',
+    types: [],
+    minSize: 0,
+    excluded: ['drive.example.com'],
+    bypassKey: 'alt',
+  },
 }
+let handoffs: Handoff[] = options.has('handoff')
+  ? ['holiday.zip', 'tutorial.mkv', 'bad.iso'].map((name, i) => ({
+      id: i + 1,
+      url: `https://files.example.com/${name}`,
+      name,
+      size: 734 * MB,
+      more: 2 - i,
+    }))
+  : []
 
 const everyDay = { start: null, stop: null, days: 127 }
 let queues: Queue[] = [
@@ -245,6 +264,7 @@ type Args = {
   text: string
   batch: Batch
   since: Day
+  handoff: number | null
 }
 
 function change(ids: number[], values: (d: Download) => Partial<Download>) {
@@ -280,10 +300,10 @@ const commands: Record<string, (args: Args) => unknown> = {
   }),
   probe: async ({ url }) => {
     await new Promise((done) => setTimeout(done, 600))
-    if (url.includes('bad')) throw { kind: 'network', message: 'connection refused' }
+    if (url.includes('bad')) throw { kind: 'browser_only', message: 'connection refused' }
     const name = decodeURIComponent(url.split('/').pop() || 'file.bin')
     const archive = name.endsWith('.zip')
-    return { name, total: 734 * MB, resumable: !url.includes('once'), contentType: null, archive }
+    return { url, name, total: 734 * MB, resumable: !url.includes('once'), contentType: null, archive }
   },
   zip_entries: () =>
     Array.from({ length: 300 }, (_, i) => ({
@@ -391,6 +411,22 @@ const commands: Record<string, (args: Args) => unknown> = {
     settings = next
     emit('settings', settings)
   },
+  next_handoff: () => handoffs[0] ?? null,
+  close_quick_add: ({ handoff }) => {
+    handoffs = handoffs.filter(({ id }) => id !== handoff)
+    emit('reopened', null)
+  },
+  browsers: () => [
+    { id: 'chrome', extension: '0.1.0', at: now - 60 },
+    { id: 'edge' },
+    { id: 'firefox' },
+  ],
+  await_link: ({ id }) =>
+    void setTimeout(
+      () =>
+        change([id], (d) => ({ state: 'active', error: null, url: `${d.url}&renewed` })),
+      1500,
+    ),
   clipboard_url: () => 'https://files.example.com/photos-2026.zip',
   open_file: () => {
     throw { kind: 'file_missing', message: 'the file was moved or deleted' }

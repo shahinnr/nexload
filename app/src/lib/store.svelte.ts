@@ -1,7 +1,7 @@
 // Everything the main window shows. Views read from here and call the methods.
 
 import { SvelteSet } from 'svelte/reactivity'
-import { api, asFailure, events } from './api'
+import { api, asFailure, events, label } from './api'
 import { byExtension, extension, host, OTHER } from './files'
 import { has, setLanguage, t } from './i18n.svelte'
 import type {
@@ -302,7 +302,7 @@ class Store {
 
   /** The program shows Windows notifications only while this window is not in front. */
   private announce(before: Download, after: Download) {
-    if (!document.hasFocus()) return
+    if (label !== 'main' || !document.hasFocus()) return
     const { problem } = after.outcome
     if (problem && !before.outcome.problem) {
       this.toast({ kind: 'bad', text: after.name, detail: this.explain(problem) })
@@ -332,6 +332,12 @@ class Store {
   explain(failure: Failure): string {
     const key = `error.${failure.kind}`
     return t(has(key) ? key : 'error.internal')
+  }
+
+  /** What the user can do about it. */
+  advise(failure: Failure): string {
+    const key = `hint.${failure.kind}`
+    return t(has(key) ? key : 'hint.internal')
   }
 
   /** Does something and tells the user if it fails. Returns whether it worked. */

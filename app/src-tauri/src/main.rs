@@ -4,15 +4,18 @@
 mod after;
 mod archive;
 mod backend;
+mod browser;
 mod clipboard;
 mod commands;
 mod error;
+mod handoff;
 mod hub;
 mod links;
 mod manage;
 mod native;
 mod notify;
 mod power;
+mod register;
 mod settings;
 mod text;
 mod tray;
@@ -26,6 +29,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use vela_engine::{APP_NAME, DownloadId, Engine, EngineConfig, QueueId, State, WhenDone};
+use vela_ipc::{DATA_DIR, HIDDEN};
 
 use crate::backend::Backend;
 use crate::hub::{DownloadView, Hub, Update};
@@ -33,14 +37,12 @@ use crate::manage::QueueView;
 use crate::settings::Settings;
 use crate::text::Language;
 
-/// Use another folder for all data, for tests and for running a second copy.
-const DATA_DIR: &str = "VELA_DATA_DIR";
-
 type Failure = Box<dyn std::error::Error>;
 
 fn main() {
     let mut arguments = std::env::args_os().skip(1);
-    if arguments.next().is_some_and(|a| a == archive::ARGUMENT) {
+    let first = arguments.next().unwrap_or_default();
+    if first == archive::ARGUMENT {
         let paths = (arguments.next(), arguments.next());
         let (Some(file), Some(folder)) = paths else {
             std::process::exit(2);
@@ -48,9 +50,19 @@ fn main() {
         std::process::exit(archive::main(file.as_ref(), folder.as_ref()));
     }
     let custom = std::env::var_os(DATA_DIR).map(PathBuf::from);
+    if first == register::ADD || first == register::REMOVE {
+        let register = match first == register::ADD {
+            true => register::add,
+            false => register::remove,
+        };
+        let done = data_dir(custom.as_deref()).and_then(|dir| Ok(register(&dir)?));
+        // Only the installer is there to see it.
+        std::process::exit(i32::from(done.is_err()));
+    }
+    let hidden = first == HIDDEN;
     let result = data_dir(custom.as_deref()).and_then(|dir| {
         let _logs = start_logging(&dir.join("logs"))?;
-        run(dir, custom.is_some()).inspect_err(|error| {
+        run(dir, custom.is_some(), hidden).inspect_err(|error| {
             tracing::error!(%error, "cannot start");
         })
     });
@@ -88,13 +100,21 @@ fn start_logging(directory: &Path) -> Result<WorkerGuard, Failure> {
     Ok(guard)
 }
 
-fn run(data_dir: PathBuf, separate: bool) -> Result<(), Failure> {
+fn run(data_dir: PathBuf, separate: bool, hidden: bool) -> Result<(), Failure> {
     let mut builder = tauri::Builder::default();
     if !separate {
         // Must be the first plugin. A second start only shows the window of the first.
-        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            windows::show_main(app);
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
+            if !arguments.iter().any(|a| a == HIDDEN) {
+                windows::show_main(app);
+            }
         }));
+        let data_dir = data_dir.clone();
+        std::thread::spawn(move || {
+            if let Err(error) = register::add(&data_dir) {
+                tracing::error!(%error, "browsers may not find this program");
+            }
+        });
     }
     let app = builder
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -112,10 +132,17 @@ fn run(data_dir: PathBuf, separate: bool) -> Result<(), Failure> {
                 // Another program has it. The settings page shows that it can be changed.
                 tracing::warn!(%error, "the shortcut for adding links does not work");
             }
-            windows::show_main(&handle);
+            if !hidden {
+                windows::show_main(&handle);
+            }
+            tauri::async_runtime::spawn(browser::serve(handle));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            browser::await_link,
+            browser::browsers,
+            browser::open_extension,
+            browser::stop_awaiting_link,
             commands::add_download,
             commands::add_from_zip,
             commands::add_mirror,
@@ -124,6 +151,7 @@ fn run(data_dir: PathBuf, separate: bool) -> Result<(), Failure> {
             commands::details,
             commands::find_duplicate,
             commands::interfaces,
+            commands::next_handoff,
             commands::open_file,
             commands::open_folder,
             commands::open_logs,
@@ -159,16 +187,14 @@ fn run(data_dir: PathBuf, separate: bool) -> Result<(), Failure> {
             manage::statistics,
         ])
         .build(tauri::generate_context!())?;
-    app.run(|app, event| {
-        // Without a code, the reason is that the last window was closed.
+    app.run(|_, event| {
+        // Without a code, the reason is that the last window was closed. Whether that ends
+        // the program depends on which one it was, see `windows`.
         if let RunEvent::ExitRequested {
             api, code: None, ..
         } = event
         {
             api.prevent_exit();
-            if !app.state::<Backend>().settings().close_to_tray {
-                exit(app);
-            }
         }
     });
     Ok(())

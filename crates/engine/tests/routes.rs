@@ -96,6 +96,12 @@ impl Platform for FakePlatform {
     fn received_bytes(&self) -> Option<u64> {
         Some(self.foreign.load(Ordering::SeqCst))
     }
+    fn protect(&self, data: &[u8]) -> io::Result<Vec<u8>> {
+        NativePlatform.protect(data)
+    }
+    fn unprotect(&self, data: &[u8]) -> io::Result<Vec<u8>> {
+        NativePlatform.unprotect(data)
+    }
     fn local_time(&self) -> DateTime {
         DateTime {
             date: Date {

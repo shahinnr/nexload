@@ -508,6 +508,12 @@ mod tests {
         fn received_bytes(&self) -> Option<u64> {
             None
         }
+        fn protect(&self, _: &[u8]) -> std::io::Result<Vec<u8>> {
+            unreachable!()
+        }
+        fn unprotect(&self, _: &[u8]) -> std::io::Result<Vec<u8>> {
+            unreachable!()
+        }
         fn local_time(&self) -> DateTime {
             DateTime {
                 date: *self.0.lock().unwrap(),

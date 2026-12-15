@@ -7,6 +7,8 @@ const COMMANDS: &[&str] = &[
     "add_from_zip",
     "add_mirror",
     "add_queue",
+    "await_link",
+    "browsers",
     "cancel_countdown",
     "change_queue",
     "clipboard_url",
@@ -14,6 +16,8 @@ const COMMANDS: &[&str] = &[
     "details",
     "find_duplicate",
     "interfaces",
+    "next_handoff",
+    "open_extension",
     "open_file",
     "open_folder",
     "open_logs",
@@ -41,11 +45,15 @@ const COMMANDS: &[&str] = &[
     "start_all",
     "start_now",
     "statistics",
+    "stop_awaiting_link",
     "watch",
     "zip_entries",
 ];
 
 fn main() {
+    // The browser extension goes into the installer. Only `tauri build` needs it, so other
+    // builds work without it.
+    std::fs::create_dir_all("../../extension/dist").expect("create the folder of the extension");
     println!("cargo:rerun-if-changed=app.manifest");
     let windows = tauri_build::WindowsAttributes::new().app_manifest(include_str!("app.manifest"));
     let attributes = tauri_build::Attributes::new()

@@ -64,6 +64,8 @@ pub struct Extra {
     /// `None` follows the settings.
     pub after: Option<After>,
     pub outcome: Outcome,
+    /// The page with the link, for finding a new one when it expires.
+    pub page: Option<String>,
 }
 
 impl Extra {

@@ -18,6 +18,7 @@ use vela_engine::{
 use crate::after::{After, Extra};
 use crate::backend::Backend;
 use crate::error::{UiError, UiResult};
+use crate::handoff::{Handoff, HandoffId, HandoffView};
 use crate::hub::{self, DownloadView, Interface, LogEntry, Segment};
 use crate::links;
 use crate::manage::QueueView;
@@ -73,6 +74,8 @@ pub async fn snapshot(window: WebviewWindow, backend: State<'_, Backend>) -> UiR
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileView {
+    /// What to download. For links from a browser it may not be the one that was shown.
+    url: String,
     name: String,
     total: Option<u64>,
     resumable: bool,
@@ -82,22 +85,41 @@ pub struct FileView {
 }
 
 #[tauri::command]
-pub async fn probe(backend: State<'_, Backend>, url: String) -> UiResult<FileView> {
-    let file = backend.engine.probe(&url, &[]).await?;
-    let zip = file.file_name.to_ascii_lowercase().ends_with(".zip");
+pub async fn probe(
+    backend: State<'_, Backend>,
+    url: String,
+    handoff: Option<HandoffId>,
+) -> UiResult<FileView> {
+    let (url, name, file) = match handoff {
+        Some(id) => {
+            let found = backend.handoffs.get(id)?.find(&backend.engine).await?;
+            let file = found.file;
+            let file = file.ok_or_else(|| UiError::internal("the server was not asked"))?;
+            (found.url, found.name, file)
+        }
+        None => {
+            let file = backend.engine.probe(&url, &[]).await?;
+            (url, None, file)
+        }
+    };
+    let name = name.unwrap_or(file.file_name);
+    let zip = name.to_ascii_lowercase().ends_with(".zip");
     Ok(FileView {
         archive: zip && file.resumable,
-        name: file.file_name,
+        url,
+        name,
         total: file.total,
         resumable: file.resumable,
         content_type: file.content_type,
     })
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddRequest {
     url: String,
+    /// From a browser, whose address, cookies and so on count instead of `url`.
+    handoff: Option<HandoffId>,
     #[serde(flatten)]
     place: Place,
     #[serde(default)]
@@ -168,11 +190,20 @@ impl Place {
 }
 
 impl AddRequest {
-    fn into_engine(self, settings: &Settings) -> UiResult<AddDownload> {
+    /// Follows the settings in everything and starts.
+    pub fn at_once() -> Self {
+        Self {
+            start: true,
+            ..Self::default()
+        }
+    }
+
+    fn into_engine(self, settings: &Settings, page: Option<&str>) -> UiResult<AddDownload> {
         let (directory, sort) = self.place.folder(settings)?;
         let extra = Extra {
             category: self.place.category,
             after: self.after,
+            page: page.map(str::to_owned),
             ..Extra::default()
         };
         Ok(AddDownload {
@@ -202,16 +233,38 @@ pub async fn add_download(
     backend: State<'_, Backend>,
     request: AddRequest,
 ) -> UiResult<DownloadId> {
+    let handoff = request.handoff.map(|id| backend.handoffs.get(id));
+    add(&backend, request, handoff.transpose()?.as_deref()).await
+}
+
+pub async fn add(
+    backend: &Backend,
+    mut request: AddRequest,
+    handoff: Option<&Handoff>,
+) -> UiResult<DownloadId> {
     let start = request.start;
     let settings = backend.settings();
+    let mut headers = Vec::new();
+    if let Some(handoff) = handoff {
+        let source = handoff.source();
+        request.url = source.url;
+        headers = source.headers;
+        let name = &mut request.place.file_name;
+        if name.as_ref().is_none_or(|n| n.trim().is_empty()) {
+            *name = source.name;
+        }
+    }
     let replaced = if request.overwrite {
         let suggested = request.place.file_name.clone().unwrap_or_default();
         let file = request.place.file(&settings, &suggested)?;
-        same_as(&backend, &request.url, &file).await?
+        same_as(backend, &request.url, &file).await?
     } else {
         Vec::new()
     };
-    let request = request.into_engine(&settings)?;
+    let request = AddDownload {
+        headers,
+        ..request.into_engine(&settings, handoff.and_then(Handoff::page))?
+    };
     let id = backend.engine.add(request).await?;
     for old in replaced {
         // A completed file stays until the new one takes its place.
@@ -309,7 +362,7 @@ pub async fn add_from_zip(
     names: Vec<String>,
 ) -> UiResult<Vec<DownloadId>> {
     let start = request.start;
-    let request = request.into_engine(&backend.settings())?;
+    let request = request.into_engine(&backend.settings(), None)?;
     let ids = backend.engine.add_from_zip(request, &names).await?;
     if start {
         for &id in &ids {
@@ -580,8 +633,23 @@ pub async fn clipboard_url(app: AppHandle) -> Option<String> {
     links::single(&app.clipboard().read_text().ok()?).map(str::to_owned)
 }
 
+/// The link from a browser that the user should decide about now.
 #[tauri::command]
-pub fn close_quick_add(app: AppHandle) -> UiResult<()> {
+pub fn next_handoff(backend: State<'_, Backend>) -> Option<HandoffView> {
+    backend.handoffs.show_first()
+}
+
+/// Closes the small window, unless there are more links from browsers.
+#[tauri::command]
+pub fn close_quick_add(
+    app: AppHandle,
+    backend: State<'_, Backend>,
+    handoff: Option<HandoffId>,
+) -> UiResult<()> {
+    if handoff.is_some_and(|id| backend.handoffs.finish(id)) {
+        windows::show_quick_add(&app);
+        return Ok(());
+    }
     match app.get_webview_window(windows::QUICK) {
         Some(window) => window.close().map_err(UiError::internal),
         None => Ok(()),

@@ -26,7 +26,7 @@ use windows_sys::Win32::System::Registry::{
 };
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 
-use super::{Date, DateTime, NetworkInterface, Platform, windows_network};
+use super::{Date, DateTime, NetworkInterface, Platform, windows_network, windows_secrets};
 use crate::proxy::SystemProxy;
 
 #[derive(Debug, Default)]
@@ -96,6 +96,14 @@ impl Platform for WindowsPlatform {
             return Err(io::Error::last_os_error());
         }
         Ok(())
+    }
+
+    fn protect(&self, data: &[u8]) -> io::Result<Vec<u8>> {
+        windows_secrets::protect(data)
+    }
+
+    fn unprotect(&self, data: &[u8]) -> io::Result<Vec<u8>> {
+        windows_secrets::unprotect(data)
     }
 
     fn mark_from_internet(&self, file: &Path) -> io::Result<()> {

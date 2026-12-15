@@ -3,8 +3,9 @@
   import X from '@lucide/svelte/icons/x'
   import { AddForm } from './lib/addform.svelte'
   import { api, events } from './lib/api'
-  import { size, t } from './lib/i18n.svelte'
+  import { number, size, t } from './lib/i18n.svelte'
   import { store } from './lib/store.svelte'
+  import type { Handoff } from './lib/types'
   import Button from './ui/Button.svelte'
   import IconButton from './ui/IconButton.svelte'
   import DuplicateQuestion from './views/DuplicateQuestion.svelte'
@@ -15,9 +16,21 @@
   const form = new AddForm()
   let field: HTMLInputElement
 
+  /** What a browser has passed on. Otherwise the link comes from the clipboard. */
+  let handoff = $state.raw<Handoff | null>(null)
+
   async function fill() {
-    const url = await api.clipboardUrl().catch(() => null)
-    if (url) form.setUrl(url, 0)
+    const next = await api.nextHandoff().catch(() => null)
+    const same = next !== null && next.id === handoff?.id
+    handoff = next
+    // Another one lines up while the user still decides about this one.
+    if (same) return
+    form.directory = ''
+    if (next) form.setUrl(next.url, 0, next.id)
+    else {
+      const url = await api.clipboardUrl().catch(() => null)
+      if (url) form.setUrl(url, 0)
+    }
     field.select()
   }
 
@@ -27,10 +40,10 @@
     return () => void stop.then((f) => f())
   }
 
-  const close = () => void store.run(api.closeQuickAdd)
+  const close = () => void store.run(() => api.closeQuickAdd(handoff?.id ?? null))
 
-  async function submit() {
-    if (!form.duplicate && (await form.submit(true))) close()
+  async function submit(start = true) {
+    if (!form.duplicate && (await form.submit(start))) close()
   }
 </script>
 
@@ -46,7 +59,12 @@
 >
   <header data-tauri-drag-region class="flex h-11 shrink-0 items-center gap-2.5 ps-4 pe-2">
     <span class="pointer-events-none flex flex-1 items-center gap-2.5 text-sm font-semibold">
-      <Logo />{t('quick.title')}
+      <Logo />{t(handoff ? 'quick.browser' : 'quick.title')}
+      {#if handoff?.more}
+        <span class="rounded-full bg-accent-soft px-2 text-xs font-medium text-accent">
+          {t('quick.more', { count: number(handoff.more) })}
+        </span>
+      {/if}
     </span>
     <IconButton icon={X} label={t('action.close')} onclick={close} />
   </header>
@@ -61,12 +79,13 @@
       value={form.url}
       oninput={(e) => form.setUrl(e.currentTarget.value)}
     />
-    <p role="status" class="flex h-5 items-center gap-2 text-sm text-muted">
+    <p role="status" class="flex min-h-5 items-center gap-2 text-sm text-muted">
       {#if form.checking}
         <LoaderCircle size={14} class="animate-spin" aria-hidden />{t('add.checking')}
       {:else if form.failure}
-        <span class="truncate text-bad" title={form.failure.message}>
-          {store.explain(form.failure)}
+        <span class="line-clamp-2 leading-tight" title={form.failure.message}>
+          <span class="text-bad">{store.explain(form.failure)}</span>
+          {store.advise(form.failure)}
         </span>
       {:else if form.file}
         <span dir="auto" class="truncate text-text">{form.file.name}</span>
@@ -85,10 +104,13 @@
       />
     {/if}
   </div>
-  <footer class="flex justify-end px-4 pt-2 pb-4">
+  <footer class="flex justify-end gap-2 px-4 pt-2 pb-4">
     {#if form.duplicate}
       <DuplicateQuestion {form} ondone={close} />
     {:else}
+      <Button disabled={!form.valid || form.busy} onclick={() => submit(false)}>
+        {t('add.later')}
+      </Button>
       <Button kind="primary" type="submit" disabled={!form.valid || form.busy}>
         {t('add.start')}
       </Button>

@@ -1,0 +1,290 @@
+/* The same colours as the program, see `app/src/app.css`. */
+:root {
+  color-scheme: light dark;
+  --surface: light-dark(oklch(0.995 0.001 270), oklch(0.235 0.009 270));
+  --field: light-dark(oklch(1 0 0), oklch(0.215 0.009 270));
+  --line: light-dark(oklch(0.2 0.02 270 / 0.1), oklch(1 0 0 / 0.08));
+  --line-strong: light-dark(oklch(0.2 0.02 270 / 0.22), oklch(1 0 0 / 0.18));
+  --hover: light-dark(oklch(0.2 0.02 270 / 0.05), oklch(1 0 0 / 0.05));
+  --press: light-dark(oklch(0.2 0.02 270 / 0.09), oklch(1 0 0 / 0.09));
+  --text: light-dark(oklch(0.24 0.015 270), oklch(0.95 0.004 270));
+  --muted: light-dark(oklch(0.49 0.015 270), oklch(0.73 0.012 270));
+  --accent: light-dark(oklch(0.54 0.21 270), oklch(0.76 0.13 272));
+  --accent-fill: light-dark(oklch(0.54 0.21 270), oklch(0.56 0.2 270));
+  --accent-hover: light-dark(oklch(0.49 0.21 270), oklch(0.61 0.19 270));
+  --accent-soft: light-dark(oklch(0.54 0.21 270 / 0.1), oklch(0.7 0.16 272 / 0.16));
+  --good: light-dark(oklch(0.52 0.13 155), oklch(0.79 0.14 158));
+  --bad: light-dark(oklch(0.53 0.19 25), oklch(0.76 0.14 22));
+}
+
+@font-face {
+  font-family: 'Vazirmatn Variable';
+  font-weight: 100 900;
+  src: url('@fontsource-variable/vazirmatn/files/vazirmatn-arabic-wght-normal.woff2') format('woff2');
+}
+
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--text);
+  font:
+    14px/1.45 'Segoe UI Variable Text',
+    'Segoe UI',
+    system-ui,
+    sans-serif;
+  user-select: none;
+}
+:root:lang(fa) body {
+  font-family: 'Segoe UI Variable Text', 'Vazirmatn Variable', 'Segoe UI', sans-serif;
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+h1,
+p {
+  margin: 0;
+  font-size: inherit;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+header > div {
+  flex: 1;
+  min-width: 0;
+}
+.state {
+  color: var(--muted);
+  font-size: 13px;
+}
+.state[data-kind='good'] {
+  color: var(--good);
+}
+.state[data-kind='bad'] {
+  color: var(--bad);
+}
+
+button,
+.field {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--field);
+  color: inherit;
+  font: inherit;
+}
+button {
+  font-weight: 500;
+}
+button:hover {
+  background: linear-gradient(var(--hover), var(--hover)) var(--field);
+}
+button.primary {
+  border-color: transparent;
+  background: var(--accent-fill);
+  color: #fff;
+}
+button.primary:hover {
+  background: var(--accent-hover);
+}
+button:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+input[type='checkbox'] {
+  accent-color: var(--accent-fill);
+}
+input[role='switch'] {
+  appearance: none;
+  flex: none;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--field);
+  transition: background-color 120ms;
+}
+input[role='switch']::before {
+  content: '';
+  display: block;
+  width: 12px;
+  height: 12px;
+  margin: 3px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: margin 120ms;
+}
+input[role='switch']:checked {
+  border-color: transparent;
+  background: var(--accent-fill);
+}
+input[role='switch']:checked::before {
+  margin-inline-start: 19px;
+  background: #fff;
+}
+input[role='switch']:disabled {
+  opacity: 0.45;
+}
+
+.popup {
+  width: 300px;
+  padding: 14px;
+}
+.popup > * + * {
+  margin-top: 14px;
+}
+.popup > button {
+  width: 100%;
+}
+.switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.switch small {
+  display: block;
+  max-width: 210px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:dir(rtl) .switch small {
+  text-align: right;
+}
+.popup footer {
+  display: grid;
+  gap: 8px;
+}
+
+.picker,
+.picker form {
+  height: 100vh;
+}
+.picker form {
+  display: flex;
+  flex-direction: column;
+}
+.picker header {
+  padding: 14px 16px 10px;
+}
+.picker header .state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:dir(rtl) header .state {
+  text-align: right;
+}
+.picker .field[type='search'] {
+  width: 220px;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 16px 10px;
+}
+.filters button {
+  height: 28px;
+  padding: 0 10px;
+  border-color: transparent;
+  background: var(--hover);
+  font-size: 13px;
+}
+.filters button:hover {
+  background: var(--press);
+}
+.filters button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.all,
+.list label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 16px;
+}
+.all {
+  border-block: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+}
+.list {
+  flex: 1;
+  overflow-y: auto;
+}
+.list label {
+  /* Thousands of links cost nothing while they are out of sight. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
+}
+.list label:hover {
+  background: var(--hover);
+}
+.list input {
+  flex: none;
+}
+.name,
+.address {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.name {
+  flex: 3;
+  text-align: left;
+}
+.address {
+  flex: 2;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: end;
+}
+:dir(rtl) .name {
+  text-align: right;
+}
+:dir(rtl) .address {
+  text-align: left;
+}
+.none {
+  position: absolute;
+  inset: 45% 0 auto;
+  color: var(--muted);
+  text-align: center;
+}
+.picker footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+}
+.picker footer p {
+  flex: 1;
+}
+.picker footer label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
+}

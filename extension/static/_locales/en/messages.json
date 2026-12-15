@@ -1,0 +1,110 @@
+{
+  "name": {
+    "message": "Vela – Download Manager"
+  },
+  "description": {
+    "message": "Passes downloads to the Vela download manager on your computer."
+  },
+  "menu_link": {
+    "message": "Download with Vela"
+  },
+  "menu_all": {
+    "message": "Download all links with Vela…"
+  },
+  "popup_connected": {
+    "message": "Connected"
+  },
+  "popup_disabled": {
+    "message": "Turned off in the settings of Vela"
+  },
+  "popup_notRunning": {
+    "message": "Vela is closed and starts when needed"
+  },
+  "popup_notInstalled": {
+    "message": "Vela was not found. Install it and start it once."
+  },
+  "popup_oldExtension": {
+    "message": "This extension is too old for your Vela. Update it."
+  },
+  "popup_oldApp": {
+    "message": "Your Vela is too old for this extension. Update it."
+  },
+  "popup_invalid": {
+    "message": "Vela did not understand the request."
+  },
+  "popup_internal": {
+    "message": "Vela could not do this. Its log says why."
+  },
+  "popup_closedPage": {
+    "message": "The browser does not let extensions read this page."
+  },
+  "popup_access": {
+    "message": "Allow access to websites"
+  },
+  "popup_catch": {
+    "message": "Take over downloads"
+  },
+  "popup_site": {
+    "message": "On this site"
+  },
+  "popup_pick": {
+    "message": "Choose links on this page…"
+  },
+  "popup_open": {
+    "message": "Open Vela"
+  },
+  "picker_title": {
+    "message": "Choose links to download"
+  },
+  "picker_search": {
+    "message": "Search links"
+  },
+  "picker_filter": {
+    "message": "Type"
+  },
+  "picker_all": {
+    "message": "All"
+  },
+  "picker_pages": {
+    "message": "Pages and others"
+  },
+  "picker_every": {
+    "message": "Select all shown"
+  },
+  "picker_none": {
+    "message": "No links here"
+  },
+  "picker_queue": {
+    "message": "Queue"
+  },
+  "picker_mainQueue": {
+    "message": "Main queue"
+  },
+  "picker_download": {
+    "message": "Download ({count})"
+  },
+  "picker_busy": {
+    "message": "Adding…"
+  },
+  "picker_added": {
+    "message": "{count} added"
+  },
+  "picker_skipped": {
+    "message": "{count} were in the list already"
+  },
+  "category_compressed": {
+    "message": "Compressed"
+  },
+  "category_documents": {
+    "message": "Documents"
+  },
+  "category_music": {
+    "message": "Music"
+  },
+  "category_video": {
+    "message": "Video"
+  },
+  "category_programs": {
+    "message": "Programs"
+  }
+}

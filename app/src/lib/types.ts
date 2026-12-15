@@ -172,6 +172,38 @@ export interface Settings {
   sortByType: boolean
   after: After
   watchClipboard: boolean
+  browser: BrowserSettings
+}
+
+/** Which downloads to take over from browsers. */
+export interface BrowserSettings {
+  capture: boolean
+  /** Show the small window first instead of starting at once. */
+  ask: boolean
+  files: 'categories' | 'all' | 'types'
+  types: string[]
+  /** Bytes. */
+  minSize: number
+  excluded: string[]
+  bypassKey: 'alt' | 'ctrl' | 'shift' | 'none'
+}
+
+export interface Browser {
+  id: 'chrome' | 'edge' | 'firefox'
+  /** Version of the extension. Missing if it has never called. */
+  extension?: string
+  /** Seconds since 1970. */
+  at?: number
+}
+
+/** A download that a browser has passed on and that waits for the user's decision. */
+export interface Handoff {
+  id: number
+  url: string
+  name: string | null
+  size: number | null
+  /** How many are waiting behind it. */
+  more: number
 }
 
 export interface Snapshot {
@@ -189,6 +221,8 @@ export interface Snapshot {
 }
 
 export interface FileInfo {
+  /** Browsers may know several, of which this one works. */
+  url: string
   name: string
   total: number | null
   resumable: boolean
@@ -206,6 +240,8 @@ export interface Place {
 
 export interface AddRequest extends Place {
   url: string
+  /** From a browser, whose address and cookies count instead of `url`. */
+  handoff: number | null
   mirrors: string[]
   checksum: string | null
   sequential: boolean

@@ -11,6 +11,8 @@ use tokio::net::TcpSocket;
 mod windows;
 #[cfg(windows)]
 mod windows_network;
+#[cfg(windows)]
+mod windows_secrets;
 
 #[cfg(windows)]
 pub use windows::WindowsPlatform as NativePlatform;
@@ -120,4 +122,10 @@ pub trait Platform: Send + Sync + fmt::Debug {
     fn received_bytes(&self) -> Option<u64>;
 
     fn local_time(&self) -> DateTime;
+
+    /// Encrypts data so that only this user of this computer can read it again.
+    fn protect(&self, data: &[u8]) -> io::Result<Vec<u8>>;
+
+    /// Reverses [`protect`](Self::protect).
+    fn unprotect(&self, data: &[u8]) -> io::Result<Vec<u8>>;
 }

@@ -30,6 +30,22 @@ pub fn problem(app: &AppHandle, title: &str, kind: &str) {
     }
 }
 
+/// Tells the user, who is in the browser now, that a download goes on.
+pub fn resumed(app: &AppHandle, name: &str) {
+    let language = app.state::<Backend>().settings().language;
+    let activated = app.clone();
+    let toast = Toast::new(&app.config().identifier)
+        .title(name)
+        .text1(&language.text("notify.resumed"))
+        .on_activated(move |_| {
+            windows::show_main(&activated);
+            Ok(())
+        });
+    if let Err(error) = toast.show() {
+        tracing::warn!(%error, "cannot show a notification");
+    }
+}
+
 /// Tells the user, unless they are looking at the program, which shows it itself.
 pub fn finished(app: &AppHandle, download: &DownloadView) {
     let settings = app.state::<Backend>().settings();

@@ -6,12 +6,14 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import type {
   AddRequest,
   Batch,
+  Browser,
   Countdown,
   Day,
   Details,
   Duplicate,
   Failure,
   FileInfo,
+  Handoff,
   Interface,
   Place,
   Queue,
@@ -56,7 +58,8 @@ const call = <T>(command: string, args?: Record<string, unknown>) =>
 
 export const api = {
   snapshot: () => call<Snapshot>('snapshot'),
-  probe: (url: string) => call<FileInfo>('probe', { url }),
+  probe: (url: string, handoff: number | null = null) =>
+    call<FileInfo>('probe', { url, handoff }),
   add: (request: AddRequest) => call<number>('add_download', { request }),
   /** `suggested` is the name that the server gives the file. */
   findDuplicate: (url: string, place: Place, suggested: string) =>
@@ -102,7 +105,14 @@ export const api = {
   saveSettings: (settings: Settings) => call<void>('save_settings', { settings }),
   pickFolder: (current: string) => call<string | null>('pick_folder', { current }),
   clipboardUrl: () => call<string | null>('clipboard_url'),
-  closeQuickAdd: () => call<void>('close_quick_add'),
+  nextHandoff: () => call<Handoff | null>('next_handoff'),
+  /** The window stays for the next handoff if there is one. */
+  closeQuickAdd: (handoff: number | null) => call<void>('close_quick_add', { handoff }),
+  browsers: () => call<Browser[]>('browsers'),
+  openExtension: (browser: Browser['id']) => call<void>('open_extension', { browser }),
+  /** Opens the page of a download, and gives it the next fitting link from the browser. */
+  awaitLink: (id: number) => call<void>('await_link', { id }),
+  stopAwaitingLink: () => call<void>('stop_awaiting_link'),
   placeMaximizeButton: (place: { right: number; top: number; width: number; height: number }) =>
     call<void>('place_maximize_button', place),
 }
@@ -112,6 +122,7 @@ export const events = {
   settings: (handler: (settings: Settings) => void) => backend.on('settings', handler),
   queues: (handler: (queues: Queue[]) => void) => backend.on('queues', handler),
   countdown: (handler: (countdown: Countdown | null) => void) => backend.on('countdown', handler),
+  browsers: (handler: (browsers: Browser[]) => void) => backend.on('browsers', handler),
   reopened: (handler: () => void) => backend.on('reopened', handler),
   maximizeButton: (handler: (pointer: 'over' | 'down' | 'away') => void) =>
     backend.on('maximize-button', handler),

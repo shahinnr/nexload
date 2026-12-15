@@ -2,7 +2,7 @@
   import Plus from '@lucide/svelte/icons/plus'
   import Trash from '@lucide/svelte/icons/trash-2'
   import { api } from '../lib/api'
-  import { join, OTHER } from '../lib/files'
+  import { join, OTHER, parseTypes } from '../lib/files'
   import { number, t } from '../lib/i18n.svelte'
   import { store } from '../lib/store.svelte'
   import type { Category } from '../lib/types'
@@ -28,10 +28,6 @@
     // "Other" stays the last.
     return save([...rest, category, settings.categories.at(-1)!])
   }
-
-  const parseTypes = (text: string) => [
-    ...new Set(text.toLowerCase().split(/[\s,;.*]+/).filter(Boolean)),
-  ]
 
   async function browse(category: Category) {
     const base = settings.downloadFolder

@@ -125,3 +125,14 @@ test('a setting that is refused is explained', async () => {
   expect(store.toasts.at(-1)?.kind).toBe('bad')
   expect(store.settings.proxyMode).toBe('system')
 })
+
+test('a new link from the browser closes the dialog that waits for it', async () => {
+  const item = store.list.find((i) => i.info.error?.kind === 'link_expired')!
+  store.panel = { name: 'refresh', id: item.id }
+  flushSync()
+  await vi.waitFor(() => expect(find('Open the page', dialog()!)).toBeDefined())
+  click('Open the page', dialog()!)
+  expect(dialog()!.textContent).toContain('Waiting for your browser')
+  await vi.waitFor(() => expect(dialog()).toBeNull(), 3000)
+  expect(item.info.state).toBe('active')
+})

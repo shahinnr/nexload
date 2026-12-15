@@ -6,12 +6,9 @@ use std::path::Path;
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, HWND, LPARAM, LRESULT, LUID, LocalFree, RECT, WPARAM,
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HWND, LPARAM, LRESULT, LUID, RECT, WPARAM,
 };
 use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
-use windows_sys::Win32::Security::Cryptography::{
-    CRYPT_INTEGER_BLOB, CRYPTPROTECT_UI_FORBIDDEN, CryptProtectData, CryptUnprotectData,
-};
 use windows_sys::Win32::Security::{
     AdjustTokenPrivileges, LUID_AND_ATTRIBUTES, LookupPrivilegeValueW, SE_PRIVILEGE_ENABLED,
     SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES, TOKEN_QUERY,
@@ -22,7 +19,8 @@ use windows_sys::Win32::System::Power::{
     IsPwrHibernateAllowed, IsPwrSuspendAllowed, SetSuspendState,
 };
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ, RegGetValueW, RegSetKeyValueW,
+    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW,
+    RegSetKeyValueW,
 };
 use windows_sys::Win32::System::Shutdown::{
     EWX_POWEROFF, ExitWindowsEx, SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_APPLICATION,
@@ -160,14 +158,25 @@ pub fn error_box(title: &str, message: &str) {
 /// Windows shows notifications only from registered programs. The installer's shortcut
 /// would do as well, but a portable copy has none.
 pub fn register_notifications(app_id: &str, name: &str) -> io::Result<()> {
-    let key = wide(&format!("Software\\Classes\\AppUserModelId\\{app_id}"));
-    let value = wide(name);
+    let key = format!("Software\\Classes\\AppUserModelId\\{app_id}");
+    set_registry_text(&key, Some("DisplayName"), name)
+}
+
+/// Sets the unnamed value of a key of the current user.
+pub fn set_registry_default(key: &str, value: &str) -> io::Result<()> {
+    set_registry_text(key, None, value)
+}
+
+fn set_registry_text(key: &str, name: Option<&str>, value: &str) -> io::Result<()> {
+    let key = wide(key);
+    let name = name.map(wide);
+    let value = wide(value);
     // SAFETY: the length covers the string including its final zero.
     let result = unsafe {
         RegSetKeyValueW(
             HKEY_CURRENT_USER,
             key.as_ptr(),
-            wide("DisplayName").as_ptr(),
+            name.as_ref().map_or(null(), |name| name.as_ptr()),
             REG_SZ,
             value.as_ptr().cast(),
             size_of_val(value.as_slice()) as u32,
@@ -177,6 +186,39 @@ pub fn register_notifications(app_id: &str, name: &str) -> io::Result<()> {
         0 => Ok(()),
         code => Err(io::Error::from_raw_os_error(code as i32)),
     }
+}
+
+/// Deletes a key of the current user with all that is in it, if it exists.
+pub fn delete_registry_key(key: &str) -> io::Result<()> {
+    let key = wide(key);
+    // SAFETY: the name ends with a zero.
+    match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, key.as_ptr()) } {
+        ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => Ok(()),
+        code => Err(io::Error::from_raw_os_error(code as i32)),
+    }
+}
+
+/// Whether Windows knows where this program is.
+pub fn is_installed(program: &str) -> bool {
+    let key = format!("Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{program}");
+    let key = wide(&key);
+    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+        .into_iter()
+        .any(|root| {
+            // SAFETY: the name ends with a zero. Without buffers, the call only looks.
+            let found = unsafe {
+                RegGetValueW(
+                    root,
+                    key.as_ptr(),
+                    null(),
+                    RRF_RT_REG_SZ,
+                    null_mut(),
+                    null_mut(),
+                    null_mut(),
+                )
+            };
+            found == ERROR_SUCCESS
+        })
 }
 
 /// Moves a file to the recycle bin. Where there is none, such as on a network drive,
@@ -202,60 +244,6 @@ pub fn recycle(path: &Path) -> io::Result<()> {
         0 => Err(io::Error::from(io::ErrorKind::Interrupted)),
         // Mostly, but not always, a system error code.
         code => Err(io::Error::from_raw_os_error(code)),
-    }
-}
-
-fn blob(data: &[u8]) -> CRYPT_INTEGER_BLOB {
-    CRYPT_INTEGER_BLOB {
-        cbData: data.len() as u32,
-        pbData: data.as_ptr().cast_mut(),
-    }
-}
-
-/// Encrypts data so that only this Windows user can read it again.
-pub fn protect(data: &[u8]) -> io::Result<Vec<u8>> {
-    let mut output = blob(&[]);
-    // SAFETY: the input is only read; the output is allocated by the system.
-    let ok = unsafe {
-        CryptProtectData(
-            &blob(data),
-            null(),
-            null(),
-            null(),
-            null(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut output,
-        )
-    };
-    take(ok, output)
-}
-
-pub fn unprotect(data: &[u8]) -> io::Result<Vec<u8>> {
-    let mut output = blob(&[]);
-    // SAFETY: as in `protect`.
-    let ok = unsafe {
-        CryptUnprotectData(
-            &blob(data),
-            null_mut(),
-            null(),
-            null(),
-            null(),
-            CRYPTPROTECT_UI_FORBIDDEN,
-            &mut output,
-        )
-    };
-    take(ok, output)
-}
-
-fn take(ok: i32, output: CRYPT_INTEGER_BLOB) -> io::Result<Vec<u8>> {
-    if ok == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: after success the system owns `cbData` bytes there, until we free them.
-    unsafe {
-        let data = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
-        LocalFree(output.pbData.cast());
-        Ok(data)
     }
 }
 
@@ -429,15 +417,6 @@ unsafe extern "system" fn button_procedure(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn protected_data_comes_back() {
-        let secret = "socks5://user:پسورد@host".as_bytes();
-        let hidden = protect(secret).unwrap();
-        assert!(!hidden.windows(4).any(|w| w == b"user"));
-        assert_eq!(unprotect(&hidden).unwrap(), secret);
-        assert!(unprotect(b"something else").is_err());
-    }
 
     #[test]
     #[ignore = "leaves a file in the user's recycle bin"]

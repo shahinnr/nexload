@@ -120,6 +120,10 @@ const MIGRATIONS: &[&str] = &[
     );
     INSERT INTO days SELECT day, SUM(bytes), 0, 0, 0 FROM traffic GROUP BY day;
 ",
+    // Encrypted cookies and logins, until the download is complete.
+    "
+    ALTER TABLE downloads ADD COLUMN secrets BLOB;
+",
 ];
 
 /// Servers change, so what was learned about them is used for 30 days.
@@ -494,6 +498,20 @@ impl Store {
 
     pub async fn set_extra(&self, id: DownloadId, extra: Option<String>) -> Result<()> {
         self.set_column(id, "extra", extra).await
+    }
+
+    /// Headers that nobody else may read, encrypted by the caller.
+    pub async fn set_secrets(&self, id: DownloadId, secrets: Option<Vec<u8>>) -> Result<()> {
+        self.set_column(id, "secrets", secrets).await
+    }
+
+    pub async fn secrets(&self, id: DownloadId) -> Result<Option<Vec<u8>>> {
+        self.run(move |db| {
+            let query = "SELECT secrets FROM downloads WHERE id = ?";
+            let found = db.query_row(query, [id], |row| row.get(0)).optional()?;
+            found.ok_or_else(|| not_found(id))
+        })
+        .await
     }
 
     pub async fn set_queue(&self, id: DownloadId, queue: QueueId) -> Result<()> {

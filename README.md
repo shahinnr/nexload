@@ -1,7 +1,7 @@
 # Vela
 
 A download manager for Windows. Work in progress: the download engine, the desktop app with
-queues and schedules, and a command line tool exist; browser integration, videos and the phone
+queues and schedules, a browser extension and a command line tool exist; videos and the phone
 are still to come. See [`SPEC.md`](SPEC.md) for the goal,
 [`docs/PLAN.md`](docs/PLAN.md) for progress and
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it works.
@@ -42,7 +42,28 @@ trying things out without touching your own list.
 
 To work on the design without the Rust part, run `pnpm dev` and open
 <http://localhost:1420>. It shows made-up downloads; add `?fa`, `?dark`, `?many`, `?empty`,
-`?quick` or `?countdown` to the address.
+`?quick`, `?quick&handoff` or `?countdown` to the address.
+
+## The browser extension
+
+It passes downloads from Chrome, Edge and Firefox to Vela, with the cookies they need. The
+installer brings it along. It is not in the browsers' stores yet, so it has to be loaded once:
+in Vela, open *Settings*, *Browser*, choose the browser and follow the steps there. Firefox
+accepts it only until it is closed.
+
+- Click a link as usual: Vela asks where to put the file. Hold Alt to leave it to the browser.
+- Right-click a link, or the page for all of its links.
+- The button in the toolbar turns it off, for one site or everywhere.
+- If a link has expired, choose *Refresh link* in Vela and click the download on the page again.
+
+**Other download managers** such as IDM also catch downloads, some of them before the browser
+itself sees them. Then neither the browser nor Vela gets the file. Turn off their browser
+integration to use Vela.
+
+To build the extension alone, run `pnpm install` and `pnpm build` in `extension`; the result is
+in `extension\dist`. `pnpm tauri build` does both. A program that was not installed
+registers itself with the browsers when it starts, unless `VELA_DATA_DIR` is set. Then
+`vela.exe --register-browsers` does it, and `--unregister-browsers` undoes it.
 
 ## The command line tool
 
@@ -90,7 +111,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --check
 ```
 
-In `app`:
+In `app` and in `extension`:
 
 ```powershell
 pnpm check

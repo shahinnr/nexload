@@ -9,7 +9,9 @@ use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_opener::OpenerExt;
 use vela_engine::{DownloadId, Engine, State};
 
+use crate::browser::Browsers;
 use crate::error::{UiError, UiResult};
+use crate::handoff::Handoffs;
 use crate::hub::Hub;
 use crate::power::Power;
 use crate::settings::Settings;
@@ -27,6 +29,8 @@ pub struct Backend {
     changing: tokio::sync::Mutex<()>,
     closing: AtomicBool,
     pub power: Power,
+    pub browsers: Browsers,
+    pub handoffs: Handoffs,
     /// Present while copied links are watched for.
     clipboard: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
@@ -41,6 +45,8 @@ impl Backend {
             changing: tokio::sync::Mutex::default(),
             closing: AtomicBool::new(false),
             power: Power::default(),
+            browsers: Browsers::default(),
+            handoffs: Handoffs::default(),
             clipboard: Mutex::default(),
         }
     }
@@ -113,7 +119,7 @@ impl Backend {
         Ok(())
     }
 
-    /// Takes all completed downloads off the list. Their files stay.
+    /// Opens a finished file with the program that Windows has for it.
     pub async fn open_file(&self, app: &AppHandle, id: DownloadId) -> UiResult<()> {
         let download = self.engine.get(id).await?;
         let file = download

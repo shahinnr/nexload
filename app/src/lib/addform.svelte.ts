@@ -38,6 +38,8 @@ export class AddForm {
   chosen = $state.raw<ReadonlySet<string>>(new Set())
 
   busy = $state(false)
+  /** The link came from a browser, which the program knows more about. */
+  private handoff: number | null = null
   valid = $derived(/^https?:\/\/[^\s/]+/i.test(this.url.trim()))
   /** The name that the file will probably get. */
   fileName = $derived(this.name.trim() || this.file?.name || '')
@@ -59,8 +61,9 @@ export class AddForm {
     if (url) this.setUrl(url, 0)
   }
 
-  setUrl(url: string, delay = 400) {
+  setUrl(url: string, delay = 400, handoff: number | null = null) {
     this.url = url
+    this.handoff = handoff
     this.file = null
     this.failure = null
     this.duplicate = null
@@ -73,8 +76,10 @@ export class AddForm {
     this.checking = true
     this.timer = setTimeout(async () => {
       try {
-        const file = await api.probe(this.url.trim())
-        if (question === this.question) this.file = file
+        const file = await api.probe(this.url.trim(), handoff)
+        if (question !== this.question) return
+        this.file = file
+        this.url = file.url
       } catch (error) {
         if (question === this.question) this.failure = asFailure(error)
       } finally {
@@ -155,6 +160,7 @@ export class AddForm {
   private request() {
     return {
       url: this.url.trim(),
+      handoff: this.handoff,
       directory: this.directory || null,
       category: this.category || null,
       fileName: this.name.trim() || null,

@@ -4928,6 +4928,8 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "vela-engine",
+ "vela-ipc",
+ "vela-native-host",
  "windows-sys 0.101.0",
 ]
 
@@ -4979,6 +4981,25 @@ dependencies = [
  "url",
  "vela-testserver",
  "windows 0.101.0",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "vela-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "vela-native-host"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vela-ipc",
  "windows-sys 0.101.0",
 ]
 

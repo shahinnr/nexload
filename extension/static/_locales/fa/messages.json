@@ -1,0 +1,110 @@
+{
+  "name": {
+    "message": "ولا – مدیریت دانلود"
+  },
+  "description": {
+    "message": "دانلودها را به برنامهٔ مدیریت دانلود Vela روی کامپیوترتان می‌سپارد."
+  },
+  "menu_link": {
+    "message": "دانلود با Vela"
+  },
+  "menu_all": {
+    "message": "دانلود همهٔ لینک‌ها با Vela…"
+  },
+  "popup_connected": {
+    "message": "متصل"
+  },
+  "popup_disabled": {
+    "message": "در تنظیمات Vela خاموش شده است"
+  },
+  "popup_notRunning": {
+    "message": "Vela بسته است و هر وقت لازم شود باز می‌شود"
+  },
+  "popup_notInstalled": {
+    "message": "Vela پیدا نشد. آن را نصب و یک بار اجرا کنید."
+  },
+  "popup_oldExtension": {
+    "message": "این افزونه برای Vela شما قدیمی است. به‌روزش کنید."
+  },
+  "popup_oldApp": {
+    "message": "Vela شما برای این افزونه قدیمی است. به‌روزش کنید."
+  },
+  "popup_invalid": {
+    "message": "Vela این درخواست را نفهمید."
+  },
+  "popup_internal": {
+    "message": "Vela نتوانست این کار را انجام دهد. علت در گزارش برنامه آمده است."
+  },
+  "popup_closedPage": {
+    "message": "مرورگر اجازه نمی‌دهد افزونه‌ها این صفحه را بخوانند."
+  },
+  "popup_access": {
+    "message": "اجازهٔ دسترسی به سایت‌ها"
+  },
+  "popup_catch": {
+    "message": "تحویل گرفتن دانلودها"
+  },
+  "popup_site": {
+    "message": "در این سایت"
+  },
+  "popup_pick": {
+    "message": "انتخاب از لینک‌های این صفحه…"
+  },
+  "popup_open": {
+    "message": "باز کردن Vela"
+  },
+  "picker_title": {
+    "message": "انتخاب لینک‌ها برای دانلود"
+  },
+  "picker_search": {
+    "message": "جستجوی لینک‌ها"
+  },
+  "picker_filter": {
+    "message": "نوع"
+  },
+  "picker_all": {
+    "message": "همه"
+  },
+  "picker_pages": {
+    "message": "صفحه‌ها و بقیه"
+  },
+  "picker_every": {
+    "message": "انتخاب همهٔ موارد این فهرست"
+  },
+  "picker_none": {
+    "message": "لینکی اینجا نیست"
+  },
+  "picker_queue": {
+    "message": "صف"
+  },
+  "picker_mainQueue": {
+    "message": "صف اصلی"
+  },
+  "picker_download": {
+    "message": "دانلود ({count})"
+  },
+  "picker_busy": {
+    "message": "در حال افزودن…"
+  },
+  "picker_added": {
+    "message": "{count} لینک اضافه شد"
+  },
+  "picker_skipped": {
+    "message": "{count} لینک از قبل در فهرست بود"
+  },
+  "category_compressed": {
+    "message": "فشرده"
+  },
+  "category_documents": {
+    "message": "اسناد"
+  },
+  "category_music": {
+    "message": "موسیقی"
+  },
+  "category_video": {
+    "message": "ویدیو"
+  },
+  "category_programs": {
+    "message": "برنامه‌ها"
+  }
+}

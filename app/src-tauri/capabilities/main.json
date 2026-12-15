@@ -19,12 +19,15 @@
     "allow-add-from-zip",
     "allow-add-mirror",
     "allow-add-queue",
+    "allow-await-link",
+    "allow-browsers",
     "allow-cancel-countdown",
     "allow-change-queue",
     "allow-clipboard-url",
     "allow-details",
     "allow-find-duplicate",
     "allow-interfaces",
+    "allow-open-extension",
     "allow-open-file",
     "allow-open-folder",
     "allow-open-logs",
@@ -52,6 +55,7 @@
     "allow-start-all",
     "allow-start-now",
     "allow-statistics",
+    "allow-stop-awaiting-link",
     "allow-watch",
     "allow-zip-entries"
   ]

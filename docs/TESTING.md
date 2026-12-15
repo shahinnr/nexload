@@ -62,6 +62,19 @@ person:
 - Move the window between screens with different scaling.
 - Use it with a screen reader (Windows+Ctrl+Enter starts Narrator).
 
+## Browsers
+
+The extension was tried in Chrome 158, Edge 159 and Firefox 162 with separate profiles and a
+small server: logins, redirects, links that work once or expire, forms, several downloads at
+once, excluded sites, pausing, and starting the program. These are left:
+
+- Load the extension as described in the settings, into the browser that you use every day.
+- Download a file from a site that needs your login, and one from a cloud drive.
+- Open the context menu on a link, an image and the page.
+- The same in a private window, after allowing the extension there.
+- Choose *Refresh link* for a download, and start it again on the page that opens.
+- Update the program while a browser is open. The installer must be able to replace the host.
+
 ## Management
 
 These affect the whole computer, so no test does them:

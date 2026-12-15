@@ -13,7 +13,7 @@ until the milestone status table says so.
 | 2 | Engine intelligence | Done (2026-12-14), except the test with two real adapters |
 | 3 | Desktop app | Done (2026-12-14), except what `TESTING.md` lists under "The desktop app" |
 | 4 | Management | Done (2026-12-14), except what `TESTING.md` lists under "Management" |
-| 5 | Browser integration | Not started |
+| 5 | Browser integration | Done (2026-12-15), except what `TESTING.md` lists under "Browsers" |
 | 6 | Media | Not started |
 | 7 | Phone companion | Not started |
 | 8 | Polish and release | Not started |
@@ -113,11 +113,12 @@ These are points where the spec is inaccurate, conflicts with itself, or hides a
    our process has 12 to 35 MB; WebView2 adds about 190 to 330 MB in 6 processes.
 3. **Cookies and resume (3.7 and 9), affects M1 and M5.** Resuming a logged-in download
    after a restart requires keeping its cookies. Proposal: store them encrypted with
-   Windows DPAPI and delete them when the download completes or is removed. Until that
-   exists, the engine keeps them in memory only.
+   Windows DPAPI and delete them when the download completes or is removed. **Done in M5.**
 4. **Alt as the bypass key (5.2), affects M5.** Alt+click already means "download this
    link" in Chrome. Proposal: keep the key configurable and choose the default after
-   testing in all three browsers.
+   testing in all three browsers. **Done in M5:** Alt is the default. In Chrome and Edge it
+   downloads in the browser, as always. Firefox does nothing on Alt+click, so there the
+   extension repeats the click without the key.
 5. **iOS Shortcut (8), affects M7.** Shortcuts cannot pin a self-signed certificate or
    sign requests the way the spec describes, and shortcut files need Apple signing to be
    imported. The fallback web page will also show a certificate warning. The transport
@@ -189,6 +190,23 @@ Settings only show what works. Sections for the browser and the phone come with 
 Not in M4: archives in several volumes (`name.part1.rar`) are not unpacked, because their parts
 are separate downloads. The window itself is the place to drop links; the spec also allows a
 small floating one.
+
+## Milestone 5 in steps
+
+1. Shared messages (`crates/ipc`), the native host and the named pipe.
+2. Engine: cookies and logins that survive a restart, encrypted, until the download is complete.
+3. App: taking over downloads, asking about them one after the other, new links for old
+   downloads, registration with the browsers.
+4. Extension for Chrome, Edge and Firefox from one source: rules, context menu, choosing among
+   the links of a page, popup.
+5. Interface: settings for browsers, the small window for links from browsers, refreshing a link.
+6. Installer with extension and native host.
+7. Tests in real browsers with separate profiles, and of the installer.
+
+Not in M5: the extension is not in the browsers' stores. Until then it has to be loaded by
+hand, and Firefox forgets it when it is closed. Publishing it belongs to M8. The IDs that the
+stores assign have to be added to `crates/ipc`, and Firefox's store asks for
+`data_collection_permissions` in the manifest.
 
 ## Later milestones
 

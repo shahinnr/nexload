@@ -4,6 +4,7 @@
   import FolderCog from '@lucide/svelte/icons/folder-cog'
   import Gauge from '@lucide/svelte/icons/gauge'
   import Globe from '@lucide/svelte/icons/globe'
+  import MousePointerClick from '@lucide/svelte/icons/mouse-pointer-click'
   import Palette from '@lucide/svelte/icons/palette'
   import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal'
   import Wrench from '@lucide/svelte/icons/wrench'
@@ -17,6 +18,7 @@
   import Select from '../ui/Select.svelte'
   import SpeedField from '../ui/SpeedField.svelte'
   import Switch from '../ui/Switch.svelte'
+  import BrowserSettings from './BrowserSettings.svelte'
   import FileSettings from './FileSettings.svelte'
   import FolderField from './FolderField.svelte'
   import HotkeyField from './HotkeyField.svelte'
@@ -30,6 +32,7 @@
     ['appearance', Palette],
     ['queues', CalendarClock],
     ['files', FolderCog],
+    ['browser', MousePointerClick],
     ['connections', Cable],
     ['network', Globe],
     ['speed', Gauge],
@@ -177,6 +180,8 @@
           <QueueSettings />
         {:else if page === 'files'}
           <FileSettings />
+        {:else if page === 'browser'}
+          <BrowserSettings />
         {:else if page === 'connections'}
           <Switch
             label={t('settings.automatic')}

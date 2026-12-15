@@ -1,0 +1,33 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Vela</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="picker.js"></script>
+  </head>
+  <body class="picker" hidden>
+    <form id="form">
+      <header>
+        <img src="icons/48.png" alt="" width="28" height="28" />
+        <div>
+          <h1 data-text="picker.title"></h1>
+          <p id="page" class="state" dir="ltr"></p>
+        </div>
+        <input id="search" type="search" class="field" data-label="picker.search" data-hint="picker.search" />
+      </header>
+      <div id="filters" class="filters" role="group" data-label="picker.filter"></div>
+      <label class="all"><input id="all" type="checkbox" /><span data-text="picker.every"></span></label>
+      <div id="list" class="list" tabindex="-1"></div>
+      <p id="none" class="none" data-text="picker.none" hidden></p>
+      <footer>
+        <p id="result" class="state" role="status"></p>
+        <label id="queues" hidden>
+          <span data-text="picker.queue"></span>
+          <select id="queue" class="field"></select>
+        </label>
+        <button id="download" type="submit" class="primary"></button>
+      </footer>
+    </form>
+  </body>
+</html>

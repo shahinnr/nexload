@@ -6,14 +6,15 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
 use serde::{Deserialize, Serialize};
+use vela_engine::platform::{NativePlatform, Platform};
 use vela_engine::{
     DataCap, DnsSetting, Engine, FolderRule, MAX_CONNECTIONS, MeteredRule, NetworkSettings, Proxy,
     ProxySetting,
 };
+use vela_ipc::{BypassKey, is_host};
 
 use crate::after::After;
 use crate::error::{UiError, UiResult};
-use crate::native;
 use crate::text::Language;
 
 /// Name under which the settings are saved.
@@ -123,6 +124,48 @@ fn default_categories() -> Vec<Category> {
     ]
 }
 
+/// Which downloads the extension takes from browsers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaughtFiles {
+    /// All types that belong to a category.
+    #[default]
+    Categories,
+    All,
+    /// Those in `types`.
+    Types,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BrowserSettings {
+    pub capture: bool,
+    /// Show the small window first instead of starting at once.
+    pub ask: bool,
+    pub files: CaughtFiles,
+    /// Without the dot.
+    pub types: Vec<String>,
+    /// Bytes.
+    pub min_size: u64,
+    /// Sites to leave alone, including their subdomains.
+    pub excluded: Vec<String>,
+    pub bypass_key: BypassKey,
+}
+
+impl Default for BrowserSettings {
+    fn default() -> Self {
+        Self {
+            capture: true,
+            ask: true,
+            files: CaughtFiles::default(),
+            types: Vec::new(),
+            min_size: 0,
+            excluded: Vec::new(),
+            bypass_key: BypassKey::default(),
+        }
+    }
+}
+
 /// Saved as JSON. Missing values get their default, so that older files keep working.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -165,6 +208,7 @@ pub struct Settings {
     pub after: After,
     /// Offer to download links that the user copies.
     pub watch_clipboard: bool,
+    pub browser: BrowserSettings,
 }
 
 impl Default for Settings {
@@ -196,6 +240,7 @@ impl Default for Settings {
             sort_by_type: true,
             after: After::default(),
             watch_clipboard: false,
+            browser: BrowserSettings::default(),
         }
     }
 }
@@ -248,6 +293,12 @@ impl Settings {
             return Err(UiError::input("the number of connections is out of range"));
         }
         self.check_categories()?;
+        if !self.browser.excluded.iter().all(|site| is_host(site)) {
+            return Err(UiError::input("not the name of a site"));
+        }
+        if self.browser.types.iter().any(|t| is_no_type(t)) {
+            return Err(UiError::input("not a file type"));
+        }
         let proxy = match self.proxy_mode {
             ProxyMode::System => ProxySetting::System,
             ProxyMode::Direct => ProxySetting::Direct,
@@ -301,10 +352,8 @@ impl Settings {
             return Err(wrong());
         }
         for category in &self.categories {
-            let unusable =
-                |e: &String| e.is_empty() || e.contains(['.', '/', '\\', ' ']) || e.len() > 20;
             let nameless = category.name.as_ref().is_some_and(|n| n.trim().is_empty());
-            if nameless || category.extensions.iter().any(unusable) {
+            if nameless || category.extensions.iter().any(|e| is_no_type(e)) {
                 return Err(wrong());
             }
         }
@@ -336,11 +385,15 @@ impl Settings {
     }
 }
 
+fn is_no_type(extension: &str) -> bool {
+    extension.is_empty() || extension.contains(['.', '/', '\\', ' ']) || extension.len() > 20
+}
+
 fn conceal(text: &str) -> std::io::Result<String> {
     if text.is_empty() {
         return Ok(String::new());
     }
-    let hidden = native::protect(text.as_bytes())?;
+    let hidden = NativePlatform.protect(text.as_bytes())?;
     Ok(format!("{PROTECTED}{}", BASE64_STANDARD.encode(hidden)))
 }
 
@@ -348,7 +401,7 @@ fn reveal(saved: &str) -> Result<String, Box<dyn std::error::Error>> {
     let Some(hidden) = saved.strip_prefix(PROTECTED) else {
         return Ok(saved.to_owned());
     };
-    let text = native::unprotect(&BASE64_STANDARD.decode(hidden)?)?;
+    let text = NativePlatform.unprotect(&BASE64_STANDARD.decode(hidden)?)?;
     Ok(String::from_utf8(text)?)
 }
 
@@ -389,6 +442,8 @@ mod tests {
             |s: &mut Settings| s.categories.clear(),
             |s: &mut Settings| s.categories[0].id = s.categories[1].id.clone(),
             |s: &mut Settings| s.categories[0].extensions = vec!["a.b".into()],
+            |s: &mut Settings| s.browser.types = vec![".zip".into()],
+            |s: &mut Settings| s.browser.excluded = vec!["https://a.b/".into()],
         ] {
             let mut wrong = settings.clone();
             break_it(&mut wrong);

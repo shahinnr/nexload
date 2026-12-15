@@ -267,6 +267,45 @@ twice per second, and reads the clipboard only after a change. It offers a link 
 the whole text and ends like a file of one of the categories. The small window then appears
 without taking the keyboard from the program in front. It asks the server for the name and size.
 
+### Downloads from browsers
+
+```
+extension --> vela-native-host.exe --> named pipe --> browser.rs --> small window --> engine
+       native messaging          one per user    handoff.rs
+```
+
+- **Messages** are defined in `crates/ipc` and mirrored in `extension/src/messages.ts`. Each
+  carries a version. Both ends of the pipe check every message, and the host also checks who
+  started it. The pipe is open only to the same user, and the host makes sure that the same
+  user is at the other end before it sends any cookies.
+- **The host** holds no state. It passes messages on, and starts the program if it has to. The
+  extension opens a connection for each conversation and closes it again, so nothing of ours
+  runs in between.
+- **Who decides.** The rules are settings of the program. The extension remembers the last ones
+  to judge whether the program is worth starting, and asks for fresh ones before it takes a file.
+- **The browser gives up a download only when we have it.** Some links work once, and some
+  servers trust only the browser. So the program first asks the server for the file with the
+  browser's cookies. The browser holds its own download for that long, at most ten seconds, and
+  simply goes on if we cannot get the file, if nobody answers, or if anything else goes wrong.
+- **Which address.** A link often leads to a temporary address. What the user clicked is tried
+  first, since it will usually still work tomorrow, then the address that the browser ended up
+  with. An answer counts only if it has the size that the browser saw, or is at least not a web
+  page in place of a file.
+- **What the page knows.** Cookies stay in Rust (`handoff.rs`). The small window gets a number,
+  an address, a name and a size, and answers with the number.
+- **Cookies** come from the request that became the download, as `webRequest` shows it: that
+  includes cookies of private windows and logins by HTTP. If a link was chosen from a menu there
+  was no such request, so the extension asks for the cookies of that address in that tab's store.
+  Forms and `blob:` addresses cannot be repeated and stay in the browser.
+- **New links for old downloads.** If a download stopped because its link expired, the next
+  download from the browser with the same name and size continues it, without a question. After
+  *Refresh link*, one of the two is enough, for half an hour.
+
+The browsers differ in one place. Chrome and Edge ask extensions for a file name and wait for the
+answer (`onDeterminingFilename`), so the user sees nothing until we have decided. Firefox only
+reports that a download began. A very small file is complete before we have answered, and then
+stays there.
+
 ### Categories
 
 Categories are settings, not a table: a name, file types and a folder. The page uses them to
@@ -301,9 +340,9 @@ addresses. Redirects and proxies are implemented in `http.rs` as a consequence.
 
 ### Credentials
 
-- `Cookie` and `Authorization` headers are kept in memory only. After a restart of the
-  program, a download that needs them fails until it gets new ones. Encrypted storage
-  comes with the browser integration.
+- `Cookie` and `Authorization` headers are stored encrypted with DPAPI for the current user,
+  because a download may need them after a restart. They are deleted as soon as the download is
+  complete, or with it.
 - They are sent only to the host they were given for, also after redirects, and never
   from HTTPS back to HTTP.
 - Logged URLs have no query and no login, since both often hold secrets. The database does
@@ -326,7 +365,11 @@ versions the program does not start.
 
 ## Known gaps
 
-- `Set-Cookie` in redirects is ignored.
+- `Set-Cookie` in redirects is ignored. Downloads from a browser then use the address after the
+  redirects, whose cookies the browser has.
+- The browser extension is loaded by hand until it is in the stores.
+- A download manager that filters network traffic, such as IDM, takes files before the browser
+  and its extensions see them.
 - Proxy scripts (PAC) are used when their address is set in Windows. Automatic discovery
   (WPAD) is not, because it can delay the first download by seconds. Only the first proxy
   a script names is tried.

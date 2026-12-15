@@ -84,6 +84,9 @@ fn create_main(app: &AppHandle, place: Option<Place>) -> tauri::Result<()> {
         }
         WindowEvent::Destroyed => {
             *lock(&app.state::<TitleBar>()) = None;
+            if !app.state::<Backend>().settings().close_to_tray {
+                crate::exit(&app);
+            }
         }
         WindowEvent::Resized(_) => {
             if let Some((button, place)) = *lock(&app.state::<TitleBar>()) {
@@ -95,7 +98,7 @@ fn create_main(app: &AppHandle, place: Option<Place>) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Opens the small window, which begins with the link in the clipboard.
+/// Opens the small window, which begins with a link from a browser or the clipboard.
 pub fn show_quick_add(app: &AppHandle) {
     open_quick_add(app, true);
 }
@@ -107,7 +110,7 @@ pub fn offer(app: &AppHandle) {
 
 fn open_quick_add(app: &AppHandle, take_focus: bool) {
     if let Some(window) = app.get_webview_window(QUICK) {
-        // It reads the clipboard when it opens, so start over.
+        // It looks for a link when it opens, so start over.
         if take_focus {
             focus(&window);
         }
@@ -125,8 +128,18 @@ fn open_quick_add(app: &AppHandle, take_focus: bool) {
             .skip_taskbar(true)
             .center()
             .build();
-        if let Err(error) = result {
-            tracing::error!(%error, "cannot open the small window");
+        match result {
+            Ok(window) => window.on_window_event({
+                let app = app.clone();
+                move |event| {
+                    if matches!(event, WindowEvent::Destroyed)
+                        && app.state::<Backend>().handoffs.window_closed()
+                    {
+                        show_quick_add(&app);
+                    }
+                }
+            }),
+            Err(error) => tracing::error!(%error, "cannot open the small window"),
         }
     });
 }

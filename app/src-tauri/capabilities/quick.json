@@ -13,6 +13,7 @@
     "allow-clipboard-url",
     "allow-close-quick-add",
     "allow-find-duplicate",
+    "allow-next-handoff",
     "allow-pick-folder",
     "allow-probe",
     "allow-snapshot",

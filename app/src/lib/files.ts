@@ -32,3 +32,19 @@ export function host(url: string): string {
     return url
   }
 }
+
+/** File types as people write them: "*.zip, .RAR 7z". */
+export const parseTypes = (text: string) => [
+  ...new Set(text.toLowerCase().split(/[\s,;.*]+/).filter(Boolean)),
+]
+
+/** Sites as people write them, which may be whole addresses. */
+export function parseSites(text: string): string[] {
+  const sites = text.split(/[\s,;]+/).flatMap((word) => {
+    const url = word.includes('://') ? word : `http://${word}`
+    if (!word || !URL.canParse(url)) return []
+    // With the main site, its subdomains are excluded too.
+    return new URL(url).hostname.replace(/^www\./, '') || []
+  })
+  return [...new Set(sites)]
+}
