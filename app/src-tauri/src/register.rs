@@ -6,6 +6,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use nexload_engine::APP_NAME;
 use nexload_ipc::{Browser, CHROMIUM_EXTENSIONS, FIREFOX_EXTENSIONS, HOST_NAME};
@@ -20,31 +21,57 @@ pub const REMOVE: &str = "--unregister-browsers";
 /// Next to our own program.
 const HOST: &str = "nexload-native-host.exe";
 
-const BROWSERS: [Browser; 3] = [Browser::Chrome, Browser::Edge, Browser::Firefox];
+/// IDs of the extension in the stores. Fill one in when its page is public: from then on, the
+/// list of browsers leads there instead of to the folder for loading it by hand.
+const CHROME_STORE: Option<&str> = None;
+const EDGE_STORE: Option<&str> = None;
+const FIREFOX_STORE: Option<&str> = None;
+
+/// Where browsers look for native hosts, and whether they expect the manifest for Chromium.
+/// Brave, Opera and Vivaldi look where Chrome does. Some versions have a place of their own.
+const PLACES: [(&str, bool); 6] = [
+    ("Google\\Chrome", true),
+    ("Chromium", true),
+    ("Microsoft\\Edge", true),
+    ("BraveSoftware\\Brave-Browser", true),
+    ("Vivaldi", true),
+    ("Mozilla", false),
+];
 
 /// All browsers we support, and whether they are installed.
 pub fn browsers() -> impl Iterator<Item = (Browser, bool)> {
-    BROWSERS.into_iter().map(|browser| {
-        let program = match browser {
-            Browser::Chrome => "chrome.exe",
-            Browser::Edge => "msedge.exe",
-            Browser::Firefox => "firefox.exe",
-        };
-        (browser, native::is_installed(program))
-    })
+    let installed = |browser: Browser| native::installed_program(browser.program()).is_some();
+    Browser::ALL
+        .into_iter()
+        .map(move |browser| (browser, installed(browser)))
 }
 
-fn key(browser: Browser) -> String {
-    let browser = match browser {
-        Browser::Chrome => "Google\\Chrome",
-        Browser::Edge => "Microsoft\\Edge",
-        Browser::Firefox => "Mozilla",
-    };
-    format!("Software\\{browser}\\NativeMessagingHosts\\{HOST_NAME}")
+fn key(place: &str) -> String {
+    format!("Software\\{place}\\NativeMessagingHosts\\{HOST_NAME}")
 }
 
-fn is_chromium(browser: Browser) -> bool {
-    browser != Browser::Firefox
+/// The page of the extension in the browser's store, if it is there.
+pub fn store_page(browser: Browser) -> Option<String> {
+    let chrome = || CHROME_STORE.map(|id| format!("https://chromewebstore.google.com/detail/{id}"));
+    match browser {
+        // Edge also takes extensions from Chrome's store.
+        Browser::Edge => EDGE_STORE
+            .map(|id| format!("https://microsoftedge.microsoft.com/addons/detail/{id}"))
+            .or_else(chrome),
+        Browser::Firefox => {
+            FIREFOX_STORE.map(|id| format!("https://addons.mozilla.org/firefox/addon/{id}/"))
+        }
+        Browser::Chrome | Browser::Brave | Browser::Opera | Browser::Vivaldi => chrome(),
+    }
+}
+
+/// Opens that page in the browser that it is for, whichever one is the default.
+pub fn open_store(browser: Browser) -> io::Result<()> {
+    let missing = |what| io::Error::new(io::ErrorKind::NotFound, what);
+    let page = store_page(browser).ok_or_else(|| missing("the extension is not in the store"))?;
+    let program = native::installed_program(browser.program())
+        .ok_or_else(|| missing("the browser is not installed"))?;
+    Command::new(program).arg(page).spawn().map(drop)
 }
 
 /// Introduces the native host to all browsers. Those that are not installed yet find it
@@ -64,17 +91,16 @@ pub fn add(data_dir: &Path) -> io::Result<()> {
         if std::fs::read(&file).ok().as_deref() != Some(content.as_bytes()) {
             std::fs::write(&file, content)?;
         }
-        let browsers = BROWSERS.into_iter();
-        for browser in browsers.filter(|&b| is_chromium(b) == chromium) {
-            native::set_registry_default(&key(browser), &file.to_string_lossy())?;
+        for (place, _) in PLACES.into_iter().filter(|place| place.1 == chromium) {
+            native::set_registry_default(&key(place), &file.to_string_lossy())?;
         }
     }
     Ok(())
 }
 
 pub fn remove(data_dir: &Path) -> io::Result<()> {
-    for browser in BROWSERS {
-        native::delete_registry_key(&key(browser))?;
+    for (place, _) in PLACES {
+        native::delete_registry_key(&key(place))?;
     }
     match std::fs::remove_dir_all(folder(data_dir)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
@@ -107,7 +133,7 @@ fn manifest(host: &Path, chromium: bool) -> String {
 
 /// The unpacked extension that comes with the program.
 pub fn extension_folder(browser: Browser) -> io::Result<PathBuf> {
-    let folder = beside_us("extension")?.join(match is_chromium(browser) {
+    let folder = beside_us("extension")?.join(match browser.is_chromium() {
         true => "chromium",
         false => "firefox",
     });
@@ -127,6 +153,20 @@ fn beside_us(name: &str) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extensions_from_stores_may_talk_to_us() {
+        let mut ids = [CHROME_STORE, EDGE_STORE].into_iter().flatten();
+        assert!(ids.all(|id| CHROMIUM_EXTENSIONS.contains(&id)));
+    }
+
+    #[test]
+    fn installed_programs_are_found() {
+        // Windows brings it along.
+        let edge = native::installed_program("MSEDGE.exe").unwrap();
+        assert!(edge.is_absolute(), "{}", edge.display());
+        assert_eq!(native::installed_program("no such browser.exe"), None);
+    }
 
     #[test]
     fn manifests_allow_only_our_extensions() {

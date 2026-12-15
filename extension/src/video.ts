@@ -1,8 +1,8 @@
 // The button that appears on a video while the mouse moves over it.
 
-import { api } from './browser'
+import { api, fromChromeStore } from './browser'
 import { direction } from './languages'
-import { isExcluded } from './rules'
+import { isExcluded, mayOfferVideos } from './rules'
 import { state, onChange, type State } from './state'
 
 /** Smaller videos are decoration or previews. */
@@ -265,6 +265,7 @@ class VideoButton {
 }
 
 export function watchVideos(): void {
+  if (!mayOfferVideos(location.hostname, fromChromeStore)) return
   const follow = (change: Partial<State>) => {
     known = { ...known, ...change }
     if (!isWanted()) shown?.leave()

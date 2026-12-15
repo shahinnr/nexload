@@ -435,6 +435,8 @@ impl Backend {
 #[derive(Debug, Clone, Serialize)]
 pub struct BrowserView {
     id: Browser,
+    /// Whether its store has the extension.
+    store: bool,
     /// Missing if the extension has never called.
     #[serde(flatten)]
     contact: Option<Contact>,
@@ -446,6 +448,7 @@ fn views(backend: &Backend) -> Vec<BrowserView> {
         .filter(|(id, installed)| *installed || contacts.contains_key(id))
         .map(|(id, _)| BrowserView {
             contact: contacts.get(&id).cloned(),
+            store: register::store_page(id).is_some(),
             id,
         })
         .collect()
@@ -457,8 +460,13 @@ pub fn browsers(backend: State<'_, Backend>) -> Vec<BrowserView> {
     views(&backend)
 }
 
-/// Shows the folder that the user has to load into the browser, until the extension can be
-/// had from the browsers' stores.
+/// Opens the extension's page in the browser's store.
+#[tauri::command]
+pub fn open_store(browser: Browser) -> UiResult<()> {
+    register::open_store(browser).map_err(UiError::internal)
+}
+
+/// Shows the folder that the user can load into the browser without a store.
 #[tauri::command]
 pub fn open_extension(app: AppHandle, browser: Browser) -> UiResult<()> {
     let folder = register::extension_folder(browser).map_err(UiError::internal)?;

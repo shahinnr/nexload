@@ -351,6 +351,12 @@ extension --> nexload-native-host.exe --> named pipe --> browser.rs --> small wi
 - **New links for old downloads.** If a download stopped because its link expired, the next
   download from the browser with the same name and size continues it, without a question. After
   *Refresh link*, one of the two is enough, for half an hour.
+- **Which browser it is** matters only for the list in the settings. Brave and others pretend to be
+  Chrome, so the native host looks at the program that has started it (`parent.rs`).
+- **Three editions.** The one that comes with the program has a `key`, which fixes its ID. Stores
+  refuse that and assign IDs, so `CHROMIUM_EXTENSIONS` lists several. The edition for the stores of
+  Chrome and Edge also offers no videos on YouTube, because of Google's rules. Firefox's needs
+  version 140, the first that asks users about data that leaves the browser; native messaging counts.
 
 The browsers differ in one place. Chrome and Edge ask extensions for a file name and wait for the
 answer (`onDeterminingFilename`), so the user sees nothing until we have decided. Firefox only
@@ -468,7 +474,8 @@ versions the program does not start.
 
 - `Set-Cookie` in redirects is ignored. Downloads from a browser then use the address after the
   redirects, whose cookies the browser has.
-- The browser extension is loaded by hand until it is in the stores.
+- The browser extension is loaded by hand until it is in the stores, see `store/README.md`.
+- Brave, Opera and Vivaldi have not been tried. They are said to find native hosts where Chrome does.
 - A download manager that filters network traffic, such as IDM, takes files before the browser
   and its extensions see them.
 - Proxy scripts (PAC) are used when their address is set in Windows. Automatic discovery

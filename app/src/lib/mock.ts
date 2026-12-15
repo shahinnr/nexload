@@ -516,8 +516,9 @@ const commands: Record<string, (args: Args) => unknown> = {
   components_state: () => components,
   install_components: ({ update }) => install(update),
   browsers: () => [
-    { id: 'chrome', extension: '0.1.0', at: now - 60 },
-    { id: 'edge' },
+    { id: 'chrome', store: true, extension: '0.1.0', at: now - 60 },
+    { id: 'edge', store: true },
+    { id: 'brave', store: false },
     { id: 'firefox' },
   ],
   await_link: ({ id }) =>

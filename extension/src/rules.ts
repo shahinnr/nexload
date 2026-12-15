@@ -17,11 +17,18 @@ export function wants(rules: Rules, file: Candidate): boolean {
 }
 
 export function isExcluded(rules: Rules, host: string): boolean {
-  return rules.excluded.some((site) => {
-    const name = site.toLowerCase()
-    return host === name || host.endsWith(`.${name}`)
-  })
+  return rules.excluded.some((site) => belongsTo(host, site.toLowerCase()))
 }
+
+/** Google forbids extensions in its store to help with downloads from here. The program itself
+ *  still takes such addresses. */
+const forbiddenInStore = ['youtube.com', 'youtube-nocookie.com', 'youtu.be']
+
+export function mayOfferVideos(host: string, fromStore: boolean): boolean {
+  return !fromStore || !forbiddenInStore.some((site) => belongsTo(host, site))
+}
+
+const belongsTo = (host: string, site: string) => host === site || host.endsWith(`.${site}`)
 
 /** In lower case and without the dot. */
 export function extension(name: string): string {

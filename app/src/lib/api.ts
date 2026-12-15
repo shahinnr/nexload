@@ -138,6 +138,7 @@ export const api = {
   installUpdate: () => call<void>('install_update'),
   browsers: () => call<Browser[]>('browsers'),
   openExtension: (browser: Browser['id']) => call<void>('open_extension', { browser }),
+  openStore: (browser: Browser['id']) => call<void>('open_store', { browser }),
   /** Opens the page of a download, and gives it the next fitting link from the browser. */
   awaitLink: (id: number) => call<void>('await_link', { id }),
   stopAwaitingLink: () => call<void>('stop_awaiting_link'),

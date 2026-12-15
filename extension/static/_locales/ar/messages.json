@@ -23,6 +23,9 @@
   "popup_notInstalled": {
     "message": "لم يُعثر على Nexload. ثبّته وشغّله مرة واحدة."
   },
+  "popup_get": {
+    "message": "الحصول على Nexload"
+  },
   "popup_oldExtension": {
     "message": "هذه الإضافة أقدم من أن تعمل مع Nexload لديك. حدّثها."
   },

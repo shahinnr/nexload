@@ -1,12 +1,17 @@
-// Builds the extension for Chromium (Chrome and Edge) and for Firefox from the same code.
+// Builds the extension for Chromium (Chrome and its relatives) and for Firefox from the same
+// code. There are three editions:
+//   dist/chromium   comes with the program, for loading it by hand
+//   dist/firefox    the same, and also the one for Firefox's store
+//   store/chromium  for the stores of Chrome and Edge, see the folder `store` next to `extension`
 
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { readFileSync } from 'node:fs'
 import { build } from 'esbuild'
 
-const { version } = JSON.parse(readFileSync('package.json', 'utf8'))
+const { version, homepage } = JSON.parse(readFileSync('package.json', 'utf8'))
 
-/** This key gives the extension the same ID on every computer, see `crates/ipc`. */
+/** This key gives the extension the same ID on every computer, see `crates/ipc`. Stores have
+ *  keys of their own and accept no other. */
 const key =
   'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAjoehC+DIUA1KQciRSFUJgncZW/yconk5iYBl2i6wzCyP' +
   'IfwsdsI9qXoRgxfWKyU/WGU7q56iEXwYU7DX6DeeFOTAkyadbjJOv5tTklup8gUxl5lUvMtE+lYK1D+qhKZ19vAB' +
@@ -20,6 +25,7 @@ const common = {
   description: '__MSG_description__',
   default_locale: 'en',
   version,
+  ...(homepage && { homepage_url: homepage }),
   icons: { 16: 'icons/16.png', 32: 'icons/32.png', 48: 'icons/48.png', 128: 'icons/128.png' },
   action: {
     default_popup: 'popup.html',
@@ -46,24 +52,35 @@ const common = {
   ],
 }
 
-const targets = {
-  chromium: {
-    ...common,
-    key,
-    minimum_chrome_version: '123',
-    background: { service_worker: 'background.js' },
-  },
-  firefox: {
-    ...common,
-    browser_specific_settings: {
-      gecko: { id: 'extension@nexload.app', strict_min_version: '128.0' },
+const chromium = {
+  ...common,
+  minimum_chrome_version: '123',
+  background: { service_worker: 'background.js' },
+}
+const firefox = {
+  ...common,
+  browser_specific_settings: {
+    gecko: {
+      id: 'extension@nexload.app',
+      // The first version that asks the user about the data below.
+      strict_min_version: '140.0',
+      // What a download needs goes to the program on the same computer. For Firefox, that
+      // counts as leaving the browser.
+      data_collection_permissions: {
+        required: ['authenticationInfo', 'browsingActivity', 'websiteContent'],
+      },
     },
-    background: { scripts: ['background.js'] },
   },
+  background: { scripts: ['background.js'] },
 }
 
-for (const [target, manifest] of Object.entries(targets)) {
-  const folder = `dist/${target}`
+const editions = [
+  { folder: 'dist/chromium', manifest: { ...chromium, key } },
+  { folder: 'dist/firefox', manifest: firefox, isFirefox: true },
+  { folder: 'store/chromium', manifest: chromium, inChromeStore: true },
+]
+
+for (const { folder, manifest, isFirefox = false, inChromeStore = false } of editions) {
   await rm(folder, { recursive: true, force: true })
   await mkdir(folder, { recursive: true })
   await cp('static', folder, { recursive: true })
@@ -74,7 +91,11 @@ for (const [target, manifest] of Object.entries(targets)) {
     bundle: true,
     format: 'iife',
     target: 'es2023',
-    define: { FIREFOX: String(target === 'firefox') },
+    define: {
+      FIREFOX: String(isFirefox),
+      CHROME_STORE: String(inChromeStore),
+      HOMEPAGE: JSON.stringify(homepage),
+    },
     // Stores want to be able to read it.
     minify: false,
     legalComments: 'none',

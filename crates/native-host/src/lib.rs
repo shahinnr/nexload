@@ -10,9 +10,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use nexload_ipc::{
-    CHROMIUM_EXTENSIONS, FIREFOX_EXTENSIONS, Failure, LARGEST, Reply, Request, frame,
+    Browser, CHROMIUM_EXTENSIONS, FIREFOX_EXTENSIONS, Failure, LARGEST, Reply, Request, frame,
 };
 
+mod parent;
 mod start;
 
 /// How long the app may take to start, on a slow computer that is busy.
@@ -29,6 +30,7 @@ pub fn run(app: &Path) -> io::Result<()> {
     let door = Door {
         connect: || nexload_ipc::pipe::connect(&pipe),
         start: || start::app(app),
+        browser: parent::browser(),
     };
     serve(&mut io::stdin().lock(), &mut io::stdout().lock(), &door)
 }
@@ -48,6 +50,8 @@ fn is_our_extension(arguments: &[impl AsRef<OsStr>]) -> bool {
 struct Door<C, S> {
     connect: C,
     start: S,
+    /// The browser that has started us, if we know it.
+    browser: Option<Browser>,
 }
 
 impl<P, C: Fn() -> io::Result<P>, S: Fn() -> io::Result<()>> Door<C, S> {
@@ -78,14 +82,17 @@ fn serve<P: Read + Write>(
     let mut app = None;
     while let Some(message) = frame::read(input, LARGEST)? {
         let reply = match Request::parse(&message) {
-            Ok(request) => ask(&request, &mut app, door).unwrap_or_else(|error| {
-                app = None;
-                let reason = match error.kind() {
-                    io::ErrorKind::NotFound => Failure::NotRunning,
-                    _ => Failure::Internal,
-                };
-                to_json(&Reply::failed(reason, error))
-            }),
+            Ok(mut request) => {
+                request.browser = door.browser.unwrap_or(request.browser);
+                ask(&request, &mut app, door).unwrap_or_else(|error| {
+                    app = None;
+                    let reason = match error.kind() {
+                        io::ErrorKind::NotFound => Failure::NotRunning,
+                        _ => Failure::Internal,
+                    };
+                    to_json(&Reply::failed(reason, error))
+                })
+            }
             Err(reply) => to_json(&*reply),
         };
         frame::write(output, &reply)?;
@@ -128,7 +135,8 @@ mod tests {
 
     impl Write for App {
         fn write(&mut self, message: &[u8]) -> io::Result<usize> {
-            assert!(Request::parse(&message[4..]).is_ok());
+            let request = Request::parse(&message[4..]).unwrap();
+            assert_eq!(request.browser, Browser::Vivaldi);
             if !self.broken {
                 self.replies.extend(frame::pack(b"{\"hello\":1}"));
             }
@@ -156,7 +164,11 @@ mod tests {
             .flat_map(|m| frame::pack(m.as_bytes()))
             .collect();
         let mut output = Vec::new();
-        let door = Door { connect, start };
+        let door = Door {
+            connect,
+            start,
+            browser: Some(Browser::Vivaldi),
+        };
         serve(&mut input.as_slice(), &mut output, &door).unwrap();
         let mut output = output.as_slice();
         std::iter::from_fn(|| frame::read(&mut output, LARGEST).unwrap())

@@ -2,6 +2,8 @@
   "name": "nexload-extension",
   "private": true,
   "version": "0.1.0",
+  "homepage": "",
+  "bugs": { "email": "" },
   "type": "module",
   "scripts": {
     "build": "node build.mjs",

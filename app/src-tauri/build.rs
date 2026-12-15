@@ -33,6 +33,7 @@ const COMMANDS: &[&str] = &[
     "open_folder",
     "open_logs",
     "open_page",
+    "open_store",
     "parse_links",
     "pause",
     "pause_all",

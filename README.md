@@ -44,7 +44,10 @@ To work on the design without the Rust part, run `pnpm dev` and open
 ## The browser extension
 
 It is not in the browsers' stores yet, so it has to be loaded once; *Settings*, *Browser* in Nexload
-shows how. Firefox accepts it only until it is closed.
+shows how. Firefox accepts it only until it is closed. [`store/README.md`](store/README.md) tells how
+to bring it into the stores, after which *Connect* opens the extension's page there.
+
+It works with Chrome, Edge and Firefox. Brave, Opera and Vivaldi are prepared but not tested.
 
 To build the extension alone, run `pnpm install` and `pnpm build` in `extension`; the result is
 in `extension\dist`. `pnpm tauri build` does both. A program that was not installed

@@ -8,11 +8,22 @@
   import Button from '../ui/Button.svelte'
 
   /** Names that no language translates. */
-  const names = { chrome: 'Google Chrome', edge: 'Microsoft Edge', firefox: 'Mozilla Firefox' }
+  const names = {
+    chrome: 'Google Chrome',
+    edge: 'Microsoft Edge',
+    firefox: 'Mozilla Firefox',
+    brave: 'Brave',
+    opera: 'Opera',
+    vivaldi: 'Vivaldi',
+  }
+  /** For loading the extension by hand. */
   const pages = {
     chrome: 'chrome://extensions',
     edge: 'edge://extensions',
     firefox: 'about:debugging#/runtime/this-firefox',
+    brave: 'brave://extensions',
+    opera: 'opera://extensions',
+    vivaldi: 'vivaldi://extensions',
   }
 
   let browsers = $state.raw<Browser[]>([])
@@ -23,15 +34,37 @@
   }
 </script>
 
+{#snippet connected()}
+  <span class="flex items-center gap-1.5 text-sm text-good">
+    <CircleCheck size={15} aria-hidden />{t('settings.browser.connected')}
+  </span>
+{/snippet}
+
 <div class="space-y-2.5" {@attach listen}>
-  {#each browsers as { id, extension } (id)}
+  {#each browsers.filter(({ store }) => store) as { id, extension } (id)}
+    <div class="flex min-h-12 items-center gap-2.5 rounded-xl border border-line px-3">
+      <span class="flex-1">{names[id]}</span>
+      {#if extension}
+        {@render connected()}
+      {:else}
+        <Button
+          aria-label="{t('settings.browser.connect')} {names[id]}"
+          onclick={() => store.run(() => api.openStore(id))}
+        >
+          {t('settings.browser.connect')}
+        </Button>
+      {/if}
+    </div>
+  {/each}
+  {#if browsers.some(({ store, extension }) => store && !extension)}
+    <p class="text-sm text-muted">{t('settings.browser.connect.store')}</p>
+  {/if}
+  {#each browsers.filter(({ store }) => !store) as { id, extension } (id)}
     <details class="rounded-xl border border-line">
       <summary class="flex h-10 items-center gap-2.5 rounded-xl px-3 hover:bg-hover">
         <span class="flex-1">{names[id]}</span>
         {#if extension}
-          <span class="flex items-center gap-1.5 text-sm text-good">
-            <CircleCheck size={15} aria-hidden />{t('settings.browser.connected')}
-          </span>
+          {@render connected()}
         {:else}
           <span class="text-sm text-accent">{t('settings.browser.connect')}</span>
         {/if}
@@ -52,7 +85,8 @@
         </Button>
       </div>
     </details>
-  {:else}
-    <p class="text-sm text-muted">{t('settings.browser.none')}</p>
   {/each}
+  {#if !browsers.length}
+    <p class="text-sm text-muted">{t('settings.browser.none')}</p>
+  {/if}
 </div>

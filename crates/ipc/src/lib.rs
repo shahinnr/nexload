@@ -18,8 +18,9 @@ pub const VERSION: u32 = 1;
 /// The name under which browsers know the native host.
 pub const HOST_NAME: &str = "app.nexload.host";
 
-/// Extensions for Chrome and Edge that may talk to us. The first one is fixed by the `key`
-/// in the extension's manifest. Stores assign their own IDs, which belong here as well.
+/// Extensions for Chrome and its relatives that may talk to us. The first one is fixed by the
+/// `key` in the extension's manifest and is for loading it by hand. Stores assign their own
+/// IDs, which belong here as soon as they are known: testers of the stores need them.
 pub const CHROMIUM_EXTENSIONS: &[&str] = &["amfcefnlgleeahjnlidoebhhdmhnaala"];
 pub const FIREFOX_EXTENSIONS: &[&str] = &["extension@nexload.app"];
 
@@ -40,12 +41,44 @@ const LONGEST_NAME: usize = 1000;
 /// Most files in one [`MediaPage`].
 const MOST_MEDIA: usize = 50;
 
+/// The extension cannot tell all browsers apart, so the native host corrects what it says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Browser {
     Chrome,
     Edge,
     Firefox,
+    Brave,
+    Opera,
+    Vivaldi,
+}
+
+impl Browser {
+    pub const ALL: [Self; 6] = [
+        Self::Chrome,
+        Self::Edge,
+        Self::Firefox,
+        Self::Brave,
+        Self::Opera,
+        Self::Vivaldi,
+    ];
+
+    /// The name of its program.
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Chrome => "chrome.exe",
+            Self::Edge => "msedge.exe",
+            Self::Firefox => "firefox.exe",
+            Self::Brave => "brave.exe",
+            Self::Opera => "opera.exe",
+            Self::Vivaldi => "vivaldi.exe",
+        }
+    }
+
+    /// Whether it takes the extension for Chrome.
+    pub fn is_chromium(self) -> bool {
+        self != Self::Firefox
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

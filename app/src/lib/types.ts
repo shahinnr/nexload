@@ -205,7 +205,9 @@ export interface BrowserSettings {
 }
 
 export interface Browser {
-  id: 'chrome' | 'edge' | 'firefox'
+  id: 'chrome' | 'edge' | 'firefox' | 'brave' | 'opera' | 'vivaldi'
+  /** Whether its store has the extension. */
+  store: boolean
   /** Version of the extension. Missing if it has never called. */
   extension?: string
   /** Seconds since 1970. */

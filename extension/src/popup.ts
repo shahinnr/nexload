@@ -1,12 +1,12 @@
 // What opens from the button in the toolbar.
 
 import { AppError, withApp } from './app'
-import { api } from './browser'
+import { api, fromChromeStore, homepage } from './browser'
 import { tag } from './languages'
 import type { Ask, Reason } from './messages'
 import { mediaOf, offerFrom, type Found } from './media'
 import { pickFrom } from './menus'
-import { hostOf, isExcluded, nameOf } from './rules'
+import { hostOf, isExcluded, mayOfferVideos, nameOf } from './rules'
 import { remember, state } from './state'
 import { currentLanguage, preparePage, type Texts } from './text'
 
@@ -38,7 +38,8 @@ async function show() {
     get('host').textContent = host
   }
   get('pick').hidden = !host
-  get('media').hidden = !host || !status
+  get('media').hidden = !host || !status || !mayOfferVideos(host, fromChromeStore)
+  get('get').hidden = problem !== 'notInstalled' || !homepage
   get('access').hidden = await api.permissions.contains(everywhere)
 }
 
@@ -112,6 +113,10 @@ get('pick').addEventListener('click', async () => {
 })
 get('open').addEventListener('click', async () => {
   if (await tell({ ask: 'open' }, true)) close()
+})
+get('get').addEventListener('click', async () => {
+  await api.tabs.create({ url: homepage })
+  close()
 })
 get('access').addEventListener('click', async () => {
   await api.permissions.request(everywhere)

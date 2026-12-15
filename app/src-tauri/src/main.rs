@@ -158,6 +158,7 @@ fn run(data_dir: PathBuf, separate: bool, hidden: bool) -> Result<(), Failure> {
             browser::await_link,
             browser::browsers,
             browser::open_extension,
+            browser::open_store,
             browser::stop_awaiting_link,
             commands::add_download,
             commands::add_from_zip,

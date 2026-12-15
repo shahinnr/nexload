@@ -23,6 +23,9 @@
   "popup_notInstalled": {
     "message": "Nexload was not found. Install it and start it once."
   },
+  "popup_get": {
+    "message": "Get Nexload"
+  },
   "popup_oldExtension": {
     "message": "This extension is too old for your Nexload. Update it."
   },

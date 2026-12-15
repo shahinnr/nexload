@@ -7,10 +7,10 @@ import type { Rules } from './messages'
 // Modules ask for the browser's functions as soon as they are loaded.
 vi.hoisted(() => {
   const anything: unknown = new Proxy(() => anything, { get: () => anything })
-  Object.assign(globalThis, { chrome: anything, FIREFOX: false, document: { getElementById: () => null } })
+  Object.assign(globalThis, { chrome: anything, FIREFOX: false, CHROME_STORE: false, HOMEPAGE: '', document: { getElementById: () => null } })
 })
 
-const { extension, hostOf, nameOf, referrerFor, wants } = await import('./rules')
+const { extension, hostOf, mayOfferVideos, nameOf, referrerFor, wants } = await import('./rules')
 const { Requests } = await import('./requests')
 const { unique } = await import('./collect')
 const { translate } = await import('./text')
@@ -134,6 +134,13 @@ test('what pages say about videos is checked', () => {
   expect(clean(' a\r\nb ')).toBe('a b')
   expect(clean('')).toBeNull()
   expect(Buffer.byteLength(clean('😀'.repeat(999))!)).toBeLessThan(1000)
+})
+
+test('only the edition for the stores leaves out what they forbid', () => {
+  expect(mayOfferVideos('www.youtube.com', false)).toBe(true)
+  expect(mayOfferVideos('www.youtube.com', true)).toBe(false)
+  expect(mayOfferVideos('youtu.be', true)).toBe(false)
+  expect(mayOfferVideos('notyoutube.com', true)).toBe(true)
 })
 
 test('every link appears once, with a text', () => {

@@ -2,7 +2,7 @@
 #![allow(unsafe_code)]
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{
@@ -19,8 +19,9 @@ use windows_sys::Win32::System::Power::{
     IsPwrHibernateAllowed, IsPwrSuspendAllowed, SetSuspendState,
 };
 use windows_sys::Win32::System::Registry::{
-    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ,
-    RegDeleteKeyValueW, RegDeleteTreeW, RegGetValueW, RegSetKeyValueW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_SZ, RRF_RT_REG_BINARY,
+    RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyValueW, RegDeleteTreeW, RegEnumKeyExW, RegGetValueW,
+    RegOpenKeyExW, RegSetKeyValueW,
 };
 use windows_sys::Win32::System::Shutdown::{
     EWX_POWEROFF, ExitWindowsEx, SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_APPLICATION,
@@ -50,24 +51,10 @@ fn wide(text: &str) -> Vec<u16> {
 
 /// Whether windows can show what is behind them, which begins with Windows 11.
 pub fn has_backdrops() -> bool {
-    let mut text = [0u16; 16];
-    let mut bytes = size_of_val(&text) as u32;
     // `GetVersionEx` lies to programs without a matching manifest; the registry does not.
-    // SAFETY: the buffer is as long as `bytes` says.
-    let result = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            wide("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion").as_ptr(),
-            wide("CurrentBuildNumber").as_ptr(),
-            RRF_RT_REG_SZ,
-            null_mut(),
-            text.as_mut_ptr().cast(),
-            &mut bytes,
-        )
-    };
-    let length = text.iter().position(|&c| c == 0).unwrap_or(text.len());
-    let build = String::from_utf16_lossy(&text[..length]).parse::<u32>();
-    result == 0 && build.is_ok_and(|build| build >= 22_000)
+    let key = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";
+    let build = text_in(HKEY_LOCAL_MACHINE, key, "CurrentBuildNumber");
+    build.is_some_and(|build| build.parse::<u32>().is_ok_and(|build| build >= 22_000))
 }
 
 /// Keeps glass transparent while another window is in front; Windows would make it grey.
@@ -237,12 +224,16 @@ pub fn set_registry_text(key: &str, name: Option<&str>, value: &str) -> io::Resu
 
 /// A text of the current user. Longer ones than paths are not expected.
 pub fn registry_text(key: &str, name: &str) -> Option<String> {
+    text_in(HKEY_CURRENT_USER, key, name)
+}
+
+fn text_in(root: HKEY, key: &str, name: &str) -> Option<String> {
     let mut text = [0u16; 1024];
     let mut bytes = size_of_val(&text) as u32;
     // SAFETY: the buffer is as long as `bytes` says.
     let result = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
+            root,
             wide(key).as_ptr(),
             wide(name).as_ptr(),
             RRF_RT_REG_SZ,
@@ -294,27 +285,66 @@ pub fn delete_registry_key(key: &str) -> io::Result<()> {
     }
 }
 
-/// Whether Windows knows where this program is.
-pub fn is_installed(program: &str) -> bool {
-    let key = format!("Software\\Microsoft\\Windows\\CurrentVersion\\App Paths\\{program}");
-    let key = wide(&key);
-    [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
-        .into_iter()
-        .any(|root| {
-            // SAFETY: the name ends with a zero. Without buffers, the call only looks.
-            let found = unsafe {
-                RegGetValueW(
-                    root,
-                    key.as_ptr(),
-                    null(),
-                    RRF_RT_REG_SZ,
-                    null_mut(),
-                    null_mut(),
-                    null_mut(),
-                )
-            };
-            found == ERROR_SUCCESS
+/// Where a program is that has introduced itself to Windows, such as `chrome.exe`.
+pub fn installed_program(program: &str) -> Option<PathBuf> {
+    const PATHS: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\App Paths";
+    const BROWSERS: &str = "Software\\Clients\\StartMenuInternet";
+    let key = format!("{PATHS}\\{program}");
+    let roots = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE];
+    let listed = roots.into_iter().filter_map(|root| text_in(root, &key, ""));
+    // Not all browsers are in the first list.
+    let started = roots.into_iter().flat_map(|root| {
+        let names = keys_in(root, BROWSERS).into_iter();
+        names.filter_map(move |name| {
+            text_in(
+                root,
+                &format!("{BROWSERS}\\{name}\\shell\\open\\command"),
+                "",
+            )
         })
+    });
+    listed
+        .chain(started)
+        .map(|path| PathBuf::from(path.trim_matches('"')))
+        .find(|path| {
+            let name = path.file_name().and_then(|name| name.to_str());
+            name.is_some_and(|name| name.eq_ignore_ascii_case(program)) && path.is_file()
+        })
+}
+
+/// The names of the keys in another one.
+fn keys_in(root: HKEY, key: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut opened = null_mut();
+    // SAFETY: the name ends with a zero, and `opened` is closed below.
+    if unsafe { RegOpenKeyExW(root, wide(key).as_ptr(), 0, KEY_READ, &mut opened) } != 0 {
+        return names;
+    }
+    for index in 0.. {
+        // Windows allows no longer names.
+        let mut name = [0u16; 256];
+        let mut length = name.len() as u32;
+        // SAFETY: the buffer is as long as `length` says. Everything else may be missing.
+        let result = unsafe {
+            RegEnumKeyExW(
+                opened,
+                index,
+                name.as_mut_ptr(),
+                &mut length,
+                null(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        };
+        if result != ERROR_SUCCESS {
+            break;
+        }
+        names.push(String::from_utf16_lossy(&name[..length as usize]));
+    }
+    // SAFETY: it was opened above.
+    unsafe { RegCloseKey(opened) };
+    names
 }
 
 /// Moves a file to the recycle bin. Where there is none, such as on a network drive,

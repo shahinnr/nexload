@@ -23,6 +23,9 @@
   "popup_notInstalled": {
     "message": "Nexload नहीं मिला। इसे इंस्टॉल करके एक बार शुरू करें।"
   },
+  "popup_get": {
+    "message": "Nexload पाएँ"
+  },
   "popup_oldExtension": {
     "message": "यह एक्सटेंशन आपके Nexload के लिए बहुत पुराना है। इसे अपडेट करें।"
   },
