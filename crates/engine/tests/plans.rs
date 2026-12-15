@@ -5,13 +5,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use tempfile::TempDir;
-use tokio::time::{sleep, timeout};
-use vela_engine::{
+use nexload_engine::{
     AddDownload, Download, DownloadId, Engine, EngineConfig, ErrorKind, Event, Piece, ProxySetting,
     RetryPolicy, Runner, RunnerFuture, State, Task, TaskProgress,
 };
-use vela_testserver::{FileSpec, TestServer, first_mismatch};
+use nexload_testserver::{FileSpec, TestServer, first_mismatch};
+use tempfile::TempDir;
+use tokio::time::{sleep, timeout};
 
 /// Joins the files whose addresses are the lines of the plan.
 #[derive(Debug, Default)]
@@ -188,7 +188,7 @@ async fn paused_pieces_are_kept() {
         .add(30, |_, spec| spec.connection_bps = Some(200_000))
         .await;
     bench.engine.start(id).await.unwrap();
-    while !bench.folder().join(format!(".vela-{id}/3")).is_file() {
+    while !bench.folder().join(format!(".nexload-{id}/3")).is_file() {
         sleep(Duration::from_millis(10)).await;
     }
     bench.engine.pause(id).await.unwrap();

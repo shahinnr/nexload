@@ -1,6 +1,6 @@
-# Build "Vela" — a next-generation download manager for Windows
+# Build "Nexload" — a next-generation download manager for Windows
 
-You are building a complete, production-quality desktop download manager for Windows. The goal is not to clone IDM but to beat it clearly: faster in practice on throttled and unstable networks, more reliable, and far more pleasant to use. "Vela" is a working name; keep it in one constant so it can be renamed later.
+You are building a complete, production-quality desktop download manager for Windows. The goal is not to clone IDM but to beat it clearly: faster in practice on throttled and unstable networks, more reliable, and far more pleasant to use. "Nexload" is the name (it was called "Vela" until milestone 8); keep it in one constant.
 
 Read this whole document before writing any code. Then produce a short implementation plan (architecture, crates, milestones) in `docs/PLAN.md`, and start Milestone 1. Work milestone by milestone. At the end of each milestone: all tests pass, `cargo clippy -- -D warnings` is clean, the app builds, and you commit with a clear message. If something in this spec is technically wrong or there is a clearly better approach, say so and explain before deviating.
 
@@ -36,7 +36,7 @@ A Cargo workspace plus frontend and extension folders:
 /docs              # PLAN.md, ARCHITECTURE.md, decisions
 ```
 
-The engine must be fully usable and testable from a CLI or tests without the GUI. Include a small dev CLI (`vela-cli`) on top of the engine for debugging and benchmarks.
+The engine must be fully usable and testable from a CLI or tests without the GUI. Include a small dev CLI (`nexload-cli`) on top of the engine for debugging and benchmarks.
 
 ## 3. Download engine (the heart — highest priority)
 
@@ -128,14 +128,14 @@ The engine must be fully usable and testable from a CLI or tests without the GUI
 ## 5. Browser integration (must feel exactly like IDM, but cleaner)
 
 ### 5.1 Architecture
-- MV3 extension ↔ **Native Messaging** ↔ `native-host.exe` ↔ the running app via a Windows **named pipe** (`\\.\pipe\vela-<user>`). If the app is not running, the native host starts it and retries.
+- MV3 extension ↔ **Native Messaging** ↔ `native-host.exe` ↔ the running app via a Windows **named pipe** (`\\.\pipe\nexload-<user>`). If the app is not running, the native host starts it and retries.
 - The installer registers the native messaging host for Chrome, Edge and Firefox (registry keys under HKCU and the host manifest JSON), restricted to our extension IDs.
 - Validate and version every message (shared types in `/crates/ipc`). Reject unknown senders and malformed messages.
 
 ### 5.2 Download interception
 - Intercept browser downloads that match user rules (file types, minimum size, excluded sites), cancel the browser download and hand it to the app with URL, final URL, cookies, referer, user agent and suggested filename.
 - Holding a modifier key (e.g. Alt) while clicking bypasses interception. A toolbar toggle pauses interception.
-- Context menu items: "Download with Vela", "Download all links with Vela" (shows a picker with filters by type).
+- Context menu items: "Download with Nexload", "Download all links with Nexload" (shows a picker with filters by type).
 
 ### 5.3 Media detection ("Download this video")
 - Detect media on pages: `<video>`/`<audio>` elements and network requests for media (mp4, webm, m3u8 HLS playlists, mpd DASH manifests, audio files) via `webRequest` observation.
@@ -200,7 +200,7 @@ The engine must be fully usable and testable from a CLI or tests without the GUI
 - Unit tests for segmentation, work stealing, adaptive controller, token bucket, filename sanitization, resume validation, ZIP central directory parsing, data-cap accounting.
 - `/testserver`: a local HTTP server that can simulate per-connection speed caps, total bandwidth caps, random disconnects, no-Range servers, changing files (ETag change), expiring URLs (403 after N seconds), slow-start, 429 responses, mirrors, several server IPs for one hostname (listen on multiple loopback addresses with a test resolver), and large ZIP files for partial extraction.
 - Integration tests run the engine against the test server: verify byte-exact files (hash), correct resume after killing the process, recovery from disconnects.
-- Benchmarks (`vela-cli bench`): compare single-connection vs fixed-N vs adaptive on the simulated scenarios and print a table. Keep results in `docs/BENCHMARKS.md`.
+- Benchmarks (`nexload-cli bench`): compare single-connection vs fixed-N vs adaptive on the simulated scenarios and print a table. Keep results in `docs/BENCHMARKS.md`.
 - Performance budgets: idle RAM under ~60 MB for the app, engine CPU under a few percent at 1 Gbps on a normal PC, UI stays responsive with 5,000 history entries.
 
 ## 11. Packaging and distribution
@@ -212,7 +212,7 @@ The engine must be fully usable and testable from a CLI or tests without the GUI
 
 ## 12. Milestones
 
-1. **Engine core:** workspace setup, single and multi-segment download, dynamic segmentation, positioned writes, SQLite persistence, resume, retries, test server, tests, `vela-cli`.
+1. **Engine core:** workspace setup, single and multi-segment download, dynamic segmentation, positioned writes, SQLite persistence, resume, retries, test server, tests, `nexload-cli`.
 2. **Engine intelligence:** adaptive connection count, slow-connection replacement, end-game mode, speed limits, mirrors, multiple network interfaces, spreading across server IPs, DNS-over-HTTPS, data caps and metered detection, expired-link handling, sequential mode, remote ZIP partial download, benchmarks.
 3. **Desktop app:** Tauri shell, design system and themes, main window, add dialog, detail panel with segment map and speed graph, settings, i18n (English/Persian with RTL), command palette, global hotkey quick-add, tray, notifications.
 4. **Management:** queues, scheduler, categories, clipboard monitor, batch download, duplicates, post-download actions including auto-extract, history, statistics screen.

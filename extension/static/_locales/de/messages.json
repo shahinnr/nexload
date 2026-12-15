@@ -1,39 +1,39 @@
 {
   "name": {
-    "message": "Vela – Downloadmanager"
+    "message": "Nexload – Downloadmanager"
   },
   "description": {
-    "message": "Gibt Downloads an den Downloadmanager Vela auf Ihrem Computer weiter."
+    "message": "Gibt Downloads an den Downloadmanager Nexload auf Ihrem Computer weiter."
   },
   "menu_link": {
-    "message": "Mit Vela herunterladen"
+    "message": "Mit Nexload herunterladen"
   },
   "menu_all": {
-    "message": "Alle Links mit Vela herunterladen…"
+    "message": "Alle Links mit Nexload herunterladen…"
   },
   "popup_connected": {
     "message": "Verbunden"
   },
   "popup_disabled": {
-    "message": "In den Einstellungen von Vela ausgeschaltet"
+    "message": "In den Einstellungen von Nexload ausgeschaltet"
   },
   "popup_notRunning": {
-    "message": "Vela ist geschlossen und startet bei Bedarf"
+    "message": "Nexload ist geschlossen und startet bei Bedarf"
   },
   "popup_notInstalled": {
-    "message": "Vela wurde nicht gefunden. Installieren und starten Sie es einmal."
+    "message": "Nexload wurde nicht gefunden. Installieren und starten Sie es einmal."
   },
   "popup_oldExtension": {
-    "message": "Diese Erweiterung ist zu alt für Ihr Vela. Aktualisieren Sie sie."
+    "message": "Diese Erweiterung ist zu alt für Ihr Nexload. Aktualisieren Sie sie."
   },
   "popup_oldApp": {
-    "message": "Ihr Vela ist zu alt für diese Erweiterung. Aktualisieren Sie es."
+    "message": "Ihr Nexload ist zu alt für diese Erweiterung. Aktualisieren Sie es."
   },
   "popup_invalid": {
-    "message": "Vela hat die Anfrage nicht verstanden."
+    "message": "Nexload hat die Anfrage nicht verstanden."
   },
   "popup_internal": {
-    "message": "Vela konnte das nicht tun. Der Grund steht im Protokoll."
+    "message": "Nexload konnte das nicht tun. Der Grund steht im Protokoll."
   },
   "popup_closedPage": {
     "message": "Der Browser lässt Erweiterungen diese Seite nicht lesen."
@@ -72,7 +72,7 @@
     "message": "Links auf dieser Seite auswählen…"
   },
   "popup_open": {
-    "message": "Vela öffnen"
+    "message": "Nexload öffnen"
   },
   "picker_title": {
     "message": "Links zum Herunterladen auswählen"

@@ -2530,6 +2530,138 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
+name = "nexload-app"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "nexload-engine",
+ "nexload-ipc",
+ "nexload-media",
+ "nexload-native-host",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-clipboard-manager",
+ "tauri-plugin-dialog",
+ "tauri-plugin-global-shortcut",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tauri-plugin-updater",
+ "tauri-winrt-notification",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "url",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "nexload-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "nexload-engine",
+ "nexload-testserver",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "nexload-engine"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "bytes",
+ "fastrand",
+ "flate2",
+ "futures-util",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "md-5",
+ "nexload-testserver",
+ "percent-encoding",
+ "proptest",
+ "quick-xml 0.42.0",
+ "rusqlite",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-rustls",
+ "tokio-socks",
+ "tokio-util",
+ "tracing",
+ "url",
+ "windows 0.101.0",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "nexload-ipc"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "nexload-media"
+version = "0.1.0"
+dependencies = [
+ "nexload-engine",
+ "nexload-testserver",
+ "quick-xml 0.42.0",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "nexload-native-host"
+version = "0.1.0"
+dependencies = [
+ "nexload-ipc",
+ "serde",
+ "serde_json",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "nexload-testserver"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "futures-util",
+ "http-body-util",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "tokio",
+ "tokio-rustls",
+ "url",
+]
+
+[[package]]
 name = "nix"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5066,138 +5198,6 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
-
-[[package]]
-name = "vela-app"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "reqwest",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-clipboard-manager",
- "tauri-plugin-dialog",
- "tauri-plugin-global-shortcut",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "tauri-plugin-updater",
- "tauri-winrt-notification",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "url",
- "vela-engine",
- "vela-ipc",
- "vela-media",
- "vela-native-host",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "vela-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "vela-engine",
- "vela-testserver",
-]
-
-[[package]]
-name = "vela-engine"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "bytes",
- "fastrand",
- "flate2",
- "futures-util",
- "http-body-util",
- "httpdate",
- "hyper",
- "hyper-util",
- "md-5",
- "percent-encoding",
- "proptest",
- "quick-xml 0.42.0",
- "rusqlite",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "tempfile",
- "tokio",
- "tokio-rustls",
- "tokio-socks",
- "tokio-util",
- "tracing",
- "url",
- "vela-testserver",
- "windows 0.101.0",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "vela-ipc"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "vela-media"
-version = "0.1.0"
-dependencies = [
- "quick-xml 0.42.0",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
- "url",
- "vela-engine",
- "vela-testserver",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "vela-native-host"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "vela-ipc",
- "windows-sys 0.101.0",
-]
-
-[[package]]
-name = "vela-testserver"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "futures-util",
- "http-body-util",
- "httpdate",
- "hyper",
- "hyper-util",
- "rcgen",
- "tokio",
- "tokio-rustls",
- "url",
-]
 
 [[package]]
 name = "version-compare"

@@ -41,8 +41,8 @@ impl UiError {
     }
 }
 
-impl From<vela_engine::Error> for UiError {
-    fn from(error: vela_engine::Error) -> Self {
+impl From<nexload_engine::Error> for UiError {
+    fn from(error: nexload_engine::Error) -> Self {
         Self {
             kind: error.kind.as_str(),
             message: error.message,

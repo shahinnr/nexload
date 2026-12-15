@@ -1,4 +1,4 @@
-# Vela implementation plan
+# Nexload implementation plan
 
 Source of truth for requirements: [`SPEC.md`](../SPEC.md). This file records how we
 intend to meet it, and where we propose to deviate. Nothing here is implemented
@@ -29,7 +29,7 @@ until the milestone status table says so.
                   |         |
                media ---> engine ---> network, disk, SQLite
                             ^
-                       vela-cli (dev tool, no GUI)
+                       nexload-cli (dev tool, no GUI)
 ```
 
 Dependencies point towards the engine. The engine knows nothing about Tauri, the
@@ -40,7 +40,7 @@ UI language, or the browser.
 | Crate | Purpose | Arrives in |
 |-------|---------|------------|
 | `crates/engine` | Download engine library | M1 |
-| `crates/cli` (`vela-cli`) | Debugging and benchmarks | M1 |
+| `crates/cli` (`nexload-cli`) | Debugging and benchmarks | M1 |
 | `testserver` | Fault-injecting HTTP server, as a library and a binary | M1 |
 | `app/src-tauri` | Tauri backend | M3 |
 | `crates/ipc` | Versioned message types | M5 |
@@ -81,7 +81,7 @@ Crates are created in the milestone that needs them, not as empty placeholders.
   so a power loss can cause a re-download of some bytes but not silent holes.
 - **Validate every range response.** Status must be 206 and `Content-Range` must
   match the request. A 200 in reply to a range request is never written at an offset.
-- **Download to a temporary name** (`name.ext.vela`) and rename when complete.
+- **Download to a temporary name** (`name.ext.nexload`) and rename when complete.
 
 ## Technical decisions
 
@@ -151,7 +151,7 @@ Each step ends with passing tests.
 6. SQLite store with migrations.
 7. Coordinator and workers: single stream, multiple segments, work stealing.
 8. Pause, resume with `If-Range`, retries, crash recovery.
-9. `vela-cli`: add, resume, list, and a live segment view.
+9. `nexload-cli`: add, resume, list, and a live segment view.
 10. Integration tests: hash-exact output, killing the process mid-download and resuming,
     recovery from disconnects, changed file detection.
 

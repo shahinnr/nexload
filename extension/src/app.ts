@@ -4,7 +4,7 @@ import { api, browser } from './browser'
 import { version, type Ask, type Reason, type Reply } from './messages'
 import { remember } from './state'
 
-const host = 'app.vela.host'
+const host = 'app.nexload.host'
 
 export class AppError extends Error {
   constructor(

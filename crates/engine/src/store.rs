@@ -309,7 +309,7 @@ impl Store {
         let (jobs, mut receiver) = mpsc::unbounded_channel::<Job>();
         let (ready, opened) = oneshot::channel();
         std::thread::Builder::new()
-            .name("vela-store".into())
+            .name("nexload-store".into())
             .spawn(move || {
                 let mut connection = match open_connection(&path) {
                     Ok(connection) => connection,

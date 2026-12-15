@@ -7,16 +7,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use nexload_engine::platform::{Date, DateTime, NativePlatform, NetworkInterface, Platform};
+use nexload_engine::{
+    AddDownload, Download, DownloadId, Engine, EngineConfig, ErrorKind, Event, Proxy, ProxySetting,
+    RetryPolicy, State, SystemProxy,
+};
+use nexload_testserver::{FileSpec, TestServer, first_mismatch};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt, copy_bidirectional};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
 use tokio::time::{sleep, timeout};
-use vela_engine::platform::{Date, DateTime, NativePlatform, NetworkInterface, Platform};
-use vela_engine::{
-    AddDownload, Download, DownloadId, Engine, EngineConfig, ErrorKind, Event, Proxy, ProxySetting,
-    RetryPolicy, State, SystemProxy,
-};
-use vela_testserver::{FileSpec, TestServer, first_mismatch};
 
 const MB: u64 = 1 << 20;
 
@@ -331,7 +331,7 @@ async fn pause_and_resume_do_not_repeat_work() {
     let paused = bench.engine.get(id).await.unwrap();
     assert_eq!(paused.state, State::Paused);
     assert!(paused.downloaded >= 3 * MB);
-    assert_eq!(bench.files(), ["pause.bin.vela"]);
+    assert_eq!(bench.files(), ["pause.bin.nexload"]);
     let sent = server.stats().body_bytes();
     sleep(Duration::from_millis(300)).await;
     assert!(

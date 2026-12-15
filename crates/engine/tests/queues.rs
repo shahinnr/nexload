@@ -7,16 +7,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use nexload_engine::platform::{Date, DateTime, NativePlatform, NetworkInterface, Platform};
+use nexload_engine::{
+    AddDownload, DownloadId, Engine, EngineConfig, Event, FolderRule, MAIN_QUEUE, ProxySetting,
+    QueueId, QueueSettings, Schedule, State, SystemProxy, WhenDone,
+};
+use nexload_testserver::{FileSpec, TestServer, first_mismatch};
 use tempfile::TempDir;
 use tokio::net::TcpSocket;
 use tokio::sync::broadcast;
 use tokio::time::{sleep, timeout};
-use vela_engine::platform::{Date, DateTime, NativePlatform, NetworkInterface, Platform};
-use vela_engine::{
-    AddDownload, DownloadId, Engine, EngineConfig, Event, FolderRule, MAIN_QUEUE, ProxySetting,
-    QueueId, QueueSettings, Schedule, State, SystemProxy, WhenDone,
-};
-use vela_testserver::{FileSpec, TestServer, first_mismatch};
 
 const MB: u64 = 1 << 20;
 

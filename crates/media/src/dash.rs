@@ -1,10 +1,10 @@
 //! DASH manifests (ISO/IEC 23009-1): one XML document that describes all qualities and how
 //! the addresses of their pieces are made.
 
+use nexload_engine::{Error, ErrorKind, Result};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 use url::Url;
-use vela_engine::{Error, ErrorKind, Result};
 
 use crate::hls::Part;
 

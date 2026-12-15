@@ -2,14 +2,16 @@
 //! standard input and output, and with the app over a named pipe.
 //!
 //! It is a library, because the executable has to be a part of the app's package: that is
-//! how the installer finds it, see `app/src-tauri/src/bin/vela-native-host.rs`.
+//! how the installer finds it, see `app/src-tauri/src/bin/nexload-native-host.rs`.
 
 use std::ffi::OsStr;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use vela_ipc::{CHROMIUM_EXTENSIONS, FIREFOX_EXTENSIONS, Failure, LARGEST, Reply, Request, frame};
+use nexload_ipc::{
+    CHROMIUM_EXTENSIONS, FIREFOX_EXTENSIONS, Failure, LARGEST, Reply, Request, frame,
+};
 
 mod start;
 
@@ -23,9 +25,9 @@ pub fn run(app: &Path) -> io::Result<()> {
         let why = "only the browser extension may start this program";
         return Err(io::Error::new(io::ErrorKind::PermissionDenied, why));
     }
-    let pipe = vela_ipc::pipe::name()?;
+    let pipe = nexload_ipc::pipe::name()?;
     let door = Door {
-        connect: || vela_ipc::pipe::connect(&pipe),
+        connect: || nexload_ipc::pipe::connect(&pipe),
         start: || start::app(app),
     };
     serve(&mut io::stdin().lock(), &mut io::stdout().lock(), &door)

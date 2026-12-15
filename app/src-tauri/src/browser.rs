@@ -1,23 +1,23 @@
 //! What the browser extension asks for. Its messages come through a named pipe from the
-//! native host, see `vela_ipc`.
+//! native host, see `nexload_ipc`.
 
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use nexload_engine::{AddDownload, Download, DownloadId, ErrorKind, QueueId, State as Phase};
+use nexload_ipc::pipe::{self, OnlyThisUser};
+use nexload_ipc::{
+    Answer, Ask, Browser, Failure, FileHint, LARGEST, Link, QueueName, Reply, Request, Rules,
+    Status, VERSION, frame,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use url::Url;
-use vela_engine::{AddDownload, Download, DownloadId, ErrorKind, QueueId, State as Phase};
-use vela_ipc::pipe::{self, OnlyThisUser};
-use vela_ipc::{
-    Answer, Ask, Browser, Failure, FileHint, LARGEST, Link, QueueName, Reply, Request, Rules,
-    Status, VERSION, frame,
-};
 
 use crate::after::Extra;
 use crate::backend::Backend;
@@ -209,7 +209,7 @@ async fn status(backend: &Backend) -> Option<Status> {
             return None;
         }
     };
-    let queue = |q: vela_engine::Queue| QueueName {
+    let queue = |q: nexload_engine::Queue| QueueName {
         id: q.id,
         name: q.settings.name,
     };
@@ -250,7 +250,7 @@ fn rules(settings: &Settings) -> Rules {
         bypass_key,
         video_button,
         categories: categories
-            .map(|c| vela_ipc::Category {
+            .map(|c| nexload_ipc::Category {
                 id: c.id.clone(),
                 name: c.name.clone(),
                 types: c.extensions.clone(),

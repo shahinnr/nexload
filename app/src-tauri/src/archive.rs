@@ -18,8 +18,8 @@ use std::process::Stdio;
 use std::ptr::null_mut;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use vela_engine::filename;
-use vela_engine::platform::{NativePlatform, Platform};
+use nexload_engine::filename;
+use nexload_engine::platform::{NativePlatform, Platform};
 use windows_sys::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
@@ -434,7 +434,7 @@ mod tests {
 
     impl Place {
         fn new(name: &str) -> Self {
-            let path = std::env::temp_dir().join(format!("vela-{name}-{}", std::process::id()));
+            let path = std::env::temp_dir().join(format!("nexload-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             std::fs::create_dir_all(path.join("out")).unwrap();
             Self(path)

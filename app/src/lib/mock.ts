@@ -347,7 +347,7 @@ const commands: Record<string, (args: Args) => unknown> = {
   check_update: () => ({ supported: true, version: options.has('update') ? '0.2.0' : null }),
   install_update: () => new Promise((done) => setTimeout(done, 3000)),
   snapshot: () => ({
-    appName: 'Vela',
+    appName: 'Nexload',
     version: '0.1.0',
     systemLanguage: 'en',
     backdrops: true,

@@ -16,16 +16,16 @@ use serde::{Deserialize, Serialize};
 pub const VERSION: u32 = 1;
 
 /// The name under which browsers know the native host.
-pub const HOST_NAME: &str = "app.vela.host";
+pub const HOST_NAME: &str = "app.nexload.host";
 
 /// Extensions for Chrome and Edge that may talk to us. The first one is fixed by the `key`
 /// in the extension's manifest. Stores assign their own IDs, which belong here as well.
 pub const CHROMIUM_EXTENSIONS: &[&str] = &["amfcefnlgleeahjnlidoebhhdmhnaala"];
-pub const FIREFOX_EXTENSIONS: &[&str] = &["extension@vela.app"];
+pub const FIREFOX_EXTENSIONS: &[&str] = &["extension@nexload.app"];
 
 /// Environment variable that names another folder for all data, for tests and for running a
 /// second copy, which then also has a pipe of its own.
-pub const DATA_DIR: &str = "VELA_DATA_DIR";
+pub const DATA_DIR: &str = "NEXLOAD_DATA_DIR";
 
 /// Starts the app without a window.
 pub const HIDDEN: &str = "--hidden";

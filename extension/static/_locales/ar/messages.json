@@ -1,39 +1,39 @@
 {
   "name": {
-    "message": "Vela – مدير التنزيلات"
+    "message": "Nexload – مدير التنزيلات"
   },
   "description": {
-    "message": "يمرّر التنزيلات إلى مدير التنزيلات Vela على جهازك."
+    "message": "يمرّر التنزيلات إلى مدير التنزيلات Nexload على جهازك."
   },
   "menu_link": {
-    "message": "التنزيل باستخدام Vela"
+    "message": "التنزيل باستخدام Nexload"
   },
   "menu_all": {
-    "message": "تنزيل كل الروابط باستخدام Vela…"
+    "message": "تنزيل كل الروابط باستخدام Nexload…"
   },
   "popup_connected": {
     "message": "متصل"
   },
   "popup_disabled": {
-    "message": "موقوف في إعدادات Vela"
+    "message": "موقوف في إعدادات Nexload"
   },
   "popup_notRunning": {
-    "message": "Vela مغلق ويبدأ عند الحاجة"
+    "message": "Nexload مغلق ويبدأ عند الحاجة"
   },
   "popup_notInstalled": {
-    "message": "لم يُعثر على Vela. ثبّته وشغّله مرة واحدة."
+    "message": "لم يُعثر على Nexload. ثبّته وشغّله مرة واحدة."
   },
   "popup_oldExtension": {
-    "message": "هذه الإضافة أقدم من أن تعمل مع Vela لديك. حدّثها."
+    "message": "هذه الإضافة أقدم من أن تعمل مع Nexload لديك. حدّثها."
   },
   "popup_oldApp": {
-    "message": "إصدار Vela لديك أقدم من أن يعمل مع هذه الإضافة. حدّثه."
+    "message": "إصدار Nexload لديك أقدم من أن يعمل مع هذه الإضافة. حدّثه."
   },
   "popup_invalid": {
-    "message": "لم يفهم Vela الطلب."
+    "message": "لم يفهم Nexload الطلب."
   },
   "popup_internal": {
-    "message": "لم يتمكن Vela من فعل ذلك. السبب مذكور في سجله."
+    "message": "لم يتمكن Nexload من فعل ذلك. السبب مذكور في سجله."
   },
   "popup_closedPage": {
     "message": "لا يسمح المتصفح للإضافات بقراءة هذه الصفحة."
@@ -72,7 +72,7 @@
     "message": "اختيار روابط من هذه الصفحة…"
   },
   "popup_open": {
-    "message": "فتح Vela"
+    "message": "فتح Nexload"
   },
   "picker_title": {
     "message": "اختر الروابط التي تريد تنزيلها"

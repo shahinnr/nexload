@@ -5,13 +5,13 @@ use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
-use serde::{Deserialize, Serialize};
-use vela_engine::platform::{NativePlatform, Platform};
-use vela_engine::{
+use nexload_engine::platform::{NativePlatform, Platform};
+use nexload_engine::{
     DataCap, DnsSetting, Engine, FolderRule, MAX_CONNECTIONS, MeteredRule, NetworkSettings, Proxy,
     ProxySetting,
 };
-use vela_ipc::{BypassKey, is_host};
+use nexload_ipc::{BypassKey, is_host};
+use serde::{Deserialize, Serialize};
 
 use crate::after::After;
 use crate::error::{UiError, UiResult};
@@ -453,9 +453,9 @@ mod tests {
 
     #[tokio::test]
     async fn settings_survive_and_hide_passwords() {
-        let dir = std::env::temp_dir().join(format!("vela-settings-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nexload-settings-{}", std::process::id()));
         let database = dir.join("test.db");
-        let engine = Engine::open(vela_engine::EngineConfig::new(&database))
+        let engine = Engine::open(nexload_engine::EngineConfig::new(&database))
             .await
             .unwrap();
         let folder = Path::new("C:\\Downloads");

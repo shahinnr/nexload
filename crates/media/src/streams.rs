@@ -1,6 +1,6 @@
 //! HLS and DASH streams on sites that need no special treatment.
 
-use vela_engine::{Engine, Error, ErrorKind, Result};
+use nexload_engine::{Engine, Error, ErrorKind, Result};
 
 use crate::dash::{self, Manifest};
 use crate::hls::{self, Master, Pieces, Playlist, Variant};

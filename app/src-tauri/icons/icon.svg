@@ -1,12 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#5b7cff"/>
-      <stop offset="1" stop-color="#7a3ff2"/>
+    <linearGradient id="leg" gradientUnits="userSpaceOnUse" x1="0" y1="280" x2="0" y2="856">
+      <stop offset="0" stop-color="#0023cd"/>
+      <stop offset=".36" stop-color="#0042e7"/>
+      <stop offset="1" stop-color="#0068ff"/>
+    </linearGradient>
+    <linearGradient id="band" gradientUnits="userSpaceOnUse" x1="110" y1="150" x2="539" y2="730">
+      <stop offset="0" stop-color="#00a1ff"/>
+      <stop offset=".52" stop-color="#006cff"/>
+      <stop offset="1" stop-color="#0037df"/>
+    </linearGradient>
+    <linearGradient id="arrow" gradientUnits="userSpaceOnUse" x1="0" y1="88" x2="0" y2="936">
+      <stop offset="0" stop-color="#05bdfa"/>
+      <stop offset=".6" stop-color="#0ee3f6"/>
+      <stop offset="1" stop-color="#03ebf1"/>
     </linearGradient>
   </defs>
-  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#sky)"/>
-  <path d="M548 232 C700 344 764 470 770 600 L548 600 Z" fill="#fff"/>
-  <path d="M484 312 C390 400 322 498 300 600 L484 600 Z" fill="#fff" fill-opacity=".72"/>
-  <path d="M256 664 H784 C760 740 690 788 606 788 H434 C350 788 280 740 256 664 Z" fill="#fff"/>
+  <path fill="url(#leg)" d="M64 280C64 245 85 215 120 215C152 215 172 237 182 249.5L304 398V820Q304 856 268 856H100Q64 856 64 820Z"/>
+  <path fill="url(#band)" d="M64 280V212A124 124 0 0 1 188 88H312Q352 88 378 120L624 420V672H528L182 249.5C172 237 152 215 120 215C85 215 64 245 64 280Z"/>
+  <path fill="url(#arrow)" d="M624 672V132Q624 88 668 88H820Q864 88 864 132V672H960L744 936L528 672Z"/>
 </svg>

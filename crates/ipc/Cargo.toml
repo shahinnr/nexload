@@ -1,5 +1,5 @@
 [package]
-name = "vela-ipc"
+name = "nexload-ipc"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

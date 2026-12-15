@@ -4,11 +4,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
+use nexload_engine::{DownloadId, Engine, State};
+use nexload_media::Components;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_opener::OpenerExt;
-use vela_engine::{DownloadId, Engine, State};
-use vela_media::Components;
 
 use crate::browser::Browsers;
 use crate::error::{UiError, UiResult};

@@ -9,14 +9,14 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
-use tokio::sync::broadcast::{self, error::RecvError};
-use tracing_appender::non_blocking::WorkerGuard;
-use tracing_appender::rolling::{RollingFileAppender, Rotation};
-use vela_engine::{
+use nexload_engine::{
     APP_NAME, AddDownload, Checksum, DNS_PROVIDERS, DnsSetting, Download, DownloadId, Engine,
     EngineConfig, Event, NetworkSettings, Progress, Proxy, ProxySetting, SegmentProgress, State,
     parse_metalink,
 };
+use tokio::sync::broadcast::{self, error::RecvError};
+use tracing_appender::non_blocking::WorkerGuard;
+use tracing_appender::rolling::{RollingFileAppender, Rotation};
 
 #[derive(Parser)]
 #[command(version, about = "Download files from the command line")]
@@ -297,8 +297,8 @@ fn start_logging(directory: &Path) -> Result<WorkerGuard> {
         .build(directory)
         .with_context(|| format!("cannot write logs to {}", directory.display()))?;
     let (writer, guard) = tracing_appender::non_blocking(files);
-    let filter = tracing_subscriber::EnvFilter::try_from_env("VELA_LOG")
-        .unwrap_or_else(|_| "info,vela_engine=debug".into());
+    let filter = tracing_subscriber::EnvFilter::try_from_env("NEXLOAD_LOG")
+        .unwrap_or_else(|_| "info,nexload_engine=debug".into());
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(writer)
@@ -417,7 +417,7 @@ async fn watch(
                 println!("{reason}");
             }
             println!(
-                "paused at {}; continue with: vela-cli resume {id}",
+                "paused at {}; continue with: nexload-cli resume {id}",
                 size(download.downloaded)
             );
             Ok(ExitCode::SUCCESS)

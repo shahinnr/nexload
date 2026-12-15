@@ -1,7 +1,7 @@
 //! What is stored with a download, so that it can go on after a restart.
 
+use nexload_engine::{Error, ErrorKind, Result};
 use serde::{Deserialize, Serialize};
-use vela_engine::{Error, ErrorKind, Result};
 
 use crate::Subtitle;
 

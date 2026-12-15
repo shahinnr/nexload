@@ -1,39 +1,39 @@
 {
   "name": {
-    "message": "Vela – 下载管理器"
+    "message": "Nexload – 下载管理器"
   },
   "description": {
-    "message": "把下载交给电脑上的 Vela 下载管理器。"
+    "message": "把下载交给电脑上的 Nexload 下载管理器。"
   },
   "menu_link": {
-    "message": "用 Vela 下载"
+    "message": "用 Nexload 下载"
   },
   "menu_all": {
-    "message": "用 Vela 下载所有链接…"
+    "message": "用 Nexload 下载所有链接…"
   },
   "popup_connected": {
     "message": "已连接"
   },
   "popup_disabled": {
-    "message": "已在 Vela 的设置中关闭"
+    "message": "已在 Nexload 的设置中关闭"
   },
   "popup_notRunning": {
-    "message": "Vela 已关闭，需要时会自动启动"
+    "message": "Nexload 已关闭，需要时会自动启动"
   },
   "popup_notInstalled": {
-    "message": "未找到 Vela。请安装并启动一次。"
+    "message": "未找到 Nexload。请安装并启动一次。"
   },
   "popup_oldExtension": {
-    "message": "此扩展对您的 Vela 来说太旧了，请更新扩展。"
+    "message": "此扩展对您的 Nexload 来说太旧了，请更新扩展。"
   },
   "popup_oldApp": {
-    "message": "您的 Vela 对此扩展来说太旧了，请更新 Vela。"
+    "message": "您的 Nexload 对此扩展来说太旧了，请更新 Nexload。"
   },
   "popup_invalid": {
-    "message": "Vela 无法理解此请求。"
+    "message": "Nexload 无法理解此请求。"
   },
   "popup_internal": {
-    "message": "Vela 无法完成此操作，原因请查看日志。"
+    "message": "Nexload 无法完成此操作，原因请查看日志。"
   },
   "popup_closedPage": {
     "message": "浏览器不允许扩展读取此页面。"
@@ -72,7 +72,7 @@
     "message": "从此页面选择链接…"
   },
   "popup_open": {
-    "message": "打开 Vela"
+    "message": "打开 Nexload"
   },
   "picker_title": {
     "message": "选择要下载的链接"

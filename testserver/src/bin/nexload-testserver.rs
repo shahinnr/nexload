@@ -1,11 +1,11 @@
 //! Runs the test server by itself, for trying things out by hand.
 //!
-//! Usage: `vela-testserver [PORT] [TOTAL_BYTES_PER_SECOND]`
+//! Usage: `nexload-testserver [PORT] [TOTAL_BYTES_PER_SECOND]`
 //!
 //! Any URL of the form `/file/<size>?conn_bps=..&ranges=0` works without setup.
 //! See `FileSpec::from_query` for the parameters.
 
-use vela_testserver::TestServer;
+use nexload_testserver::TestServer;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

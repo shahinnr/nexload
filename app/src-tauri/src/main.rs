@@ -28,13 +28,13 @@ mod windows;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use nexload_engine::{APP_NAME, DownloadId, Engine, EngineConfig, QueueId, State, WhenDone};
+use nexload_ipc::{DATA_DIR, HIDDEN};
+use nexload_media::MediaRunner;
 use tauri::window::{ProgressBarState, ProgressBarStatus};
 use tauri::{AppHandle, Emitter, Manager, RunEvent};
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
-use vela_engine::{APP_NAME, DownloadId, Engine, EngineConfig, QueueId, State, WhenDone};
-use vela_ipc::{DATA_DIR, HIDDEN};
-use vela_media::MediaRunner;
 
 use crate::backend::Backend;
 use crate::hub::{DownloadView, Hub, Update};
@@ -100,8 +100,8 @@ fn start_logging(directory: &Path) -> Result<WorkerGuard, Failure> {
         .filename_suffix("log")
         .build(directory)?;
     let (writer, guard) = tracing_appender::non_blocking(files);
-    let filter =
-        tracing_subscriber::EnvFilter::try_from_env("VELA_LOG").unwrap_or_else(|_| "info".into());
+    let filter = tracing_subscriber::EnvFilter::try_from_env("NEXLOAD_LOG")
+        .unwrap_or_else(|_| "info".into());
     tracing_subscriber::fmt()
         .with_env_filter(filter)
         .with_writer(writer)

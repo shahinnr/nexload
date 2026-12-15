@@ -1,39 +1,39 @@
 {
   "name": {
-    "message": "Vela – Gestionnaire de téléchargements"
+    "message": "Nexload – Gestionnaire de téléchargements"
   },
   "description": {
-    "message": "Transmet les téléchargements au gestionnaire Vela de votre ordinateur."
+    "message": "Transmet les téléchargements au gestionnaire Nexload de votre ordinateur."
   },
   "menu_link": {
-    "message": "Télécharger avec Vela"
+    "message": "Télécharger avec Nexload"
   },
   "menu_all": {
-    "message": "Télécharger tous les liens avec Vela…"
+    "message": "Télécharger tous les liens avec Nexload…"
   },
   "popup_connected": {
     "message": "Connecté"
   },
   "popup_disabled": {
-    "message": "Désactivé dans les paramètres de Vela"
+    "message": "Désactivé dans les paramètres de Nexload"
   },
   "popup_notRunning": {
-    "message": "Vela est fermé et démarre au besoin"
+    "message": "Nexload est fermé et démarre au besoin"
   },
   "popup_notInstalled": {
-    "message": "Vela est introuvable. Installez-le et démarrez-le une fois."
+    "message": "Nexload est introuvable. Installez-le et démarrez-le une fois."
   },
   "popup_oldExtension": {
-    "message": "Cette extension est trop ancienne pour votre Vela. Mettez-la à jour."
+    "message": "Cette extension est trop ancienne pour votre Nexload. Mettez-la à jour."
   },
   "popup_oldApp": {
-    "message": "Votre Vela est trop ancien pour cette extension. Mettez-le à jour."
+    "message": "Votre Nexload est trop ancien pour cette extension. Mettez-le à jour."
   },
   "popup_invalid": {
-    "message": "Vela n’a pas compris la demande."
+    "message": "Nexload n’a pas compris la demande."
   },
   "popup_internal": {
-    "message": "Vela n’a pas pu le faire. Son journal dit pourquoi."
+    "message": "Nexload n’a pas pu le faire. Son journal dit pourquoi."
   },
   "popup_closedPage": {
     "message": "Le navigateur ne laisse pas les extensions lire cette page."
@@ -72,7 +72,7 @@
     "message": "Choisir des liens de cette page…"
   },
   "popup_open": {
-    "message": "Ouvrir Vela"
+    "message": "Ouvrir Nexload"
   },
   "picker_title": {
     "message": "Choisissez les liens à télécharger"

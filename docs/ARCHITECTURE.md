@@ -8,7 +8,7 @@ How the code works today, and why. For what is planned, see [`PLAN.md`](PLAN.md)
 Engine::start
   └─ Job                      one task per active download (job.rs)
        1. probe               GET with "Range: bytes=0-0": size, ranges, name, ETag
-       2. prepare             check space, claim a name, open or continue the .vela file
+       2. prepare             check space, claim a name, open or continue the .nexload file
        3. Coordinator         owns the segment map until every byte is written
             ├─ Worker × N     one TCP connection, one segment each (worker.rs)
             └─ writer         one blocking thread doing positioned writes (writer.rs)
@@ -321,7 +321,7 @@ without taking the keyboard from the program in front. It asks the server for th
 ### Downloads from browsers
 
 ```
-extension --> vela-native-host.exe --> named pipe --> browser.rs --> small window --> engine
+extension --> nexload-native-host.exe --> named pipe --> browser.rs --> small window --> engine
        native messaging          one per user    handoff.rs
 ```
 
@@ -362,16 +362,16 @@ stays there.
 ```
 button on a video --> extension --> native host --> media.rs --> window with qualities
                                                        |                  |
-                          yt-dlp, or playlists <-- vela_media::inspect    | the user picks one
+                          yt-dlp, or playlists <-- nexload_media::inspect    | the user picks one
                                                                           v
-                     ffmpeg <-- vela_media::MediaRunner <-- engine <-- a download with a plan
+                     ffmpeg <-- nexload_media::MediaRunner <-- engine <-- a download with a plan
 ```
 
 - **Plans.** A video is often hundreds of pieces, or picture and sound apart. Such a download has
   a *plan*: text that the engine saves but does not understand. `EngineConfig::runner` carries it
   out with a `Task`, which fetches pieces in parallel and reports progress. Everything else is
   as usual: queues, speed limits, interfaces, retries, pausing. Pieces are in a hidden folder
-  `.vela-<id>` next to the file, until they have become one file.
+  `.nexload-<id>` next to the file, until they have become one file.
 - **Plans are recipes, not lists.** They name a playlist and a quality, not the pieces. Addresses
   of pieces expire, so the playlist is read again after a pause. Complete pieces are kept.
 - **Who is asked first.** For sites that yt-dlp knows, yt-dlp. For all others, the playlists and
@@ -421,7 +421,7 @@ The spec asks for the file to be preallocated. On NTFS, the first write near the
 file that was merely extended makes Windows zero-fill everything before it. With segments,
 that happens immediately. `WindowsPlatform::allocate` sets the sparse flag first.
 
-Measured with `cargo run --release -p vela-engine --example allocation -- <folder> 4`:
+Measured with `cargo run --release -p nexload-engine --example allocation -- <folder> 4`:
 4 GB, 8 segments written in turns, drive D: of the development machine, 2 rounds.
 
 | | First write to the last segment | Whole file |

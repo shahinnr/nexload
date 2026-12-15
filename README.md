@@ -1,4 +1,4 @@
-# Vela
+# Nexload
 
 A download manager for Windows that is fast, calm to look at, and careful with your files.
 
@@ -29,11 +29,11 @@ pnpm install
 pnpm tauri dev
 ```
 
-`pnpm tauri build` makes `target\release\vela.exe` and an installer in
+`pnpm tauri build` makes `target\release\nexload.exe` and an installer in
 `target\release\bundle\nsis`. For a release, see [below](#releases).
 
 Closing the window leaves the program running next to the clock. Its data is in
-`%LOCALAPPDATA%\Vela`; the environment variable `VELA_DATA_DIR` selects another folder, for
+`%LOCALAPPDATA%\Nexload`; the environment variable `NEXLOAD_DATA_DIR` selects another folder, for
 trying things out without touching your own list.
 
 To work on the design without the Rust part, run `pnpm dev` and open
@@ -43,25 +43,25 @@ To work on the design without the Rust part, run `pnpm dev` and open
 
 ## The browser extension
 
-It is not in the browsers' stores yet, so it has to be loaded once; *Settings*, *Browser* in Vela
+It is not in the browsers' stores yet, so it has to be loaded once; *Settings*, *Browser* in Nexload
 shows how. Firefox accepts it only until it is closed.
 
 To build the extension alone, run `pnpm install` and `pnpm build` in `extension`; the result is
 in `extension\dist`. `pnpm tauri build` does both. A program that was not installed
-registers itself with the browsers when it starts, unless `VELA_DATA_DIR` is set. Then
-`vela.exe --register-browsers` does it, and `--unregister-browsers` undoes it.
+registers itself with the browsers when it starts, unless `NEXLOAD_DATA_DIR` is set. Then
+`nexload.exe --register-browsers` does it, and `--unregister-browsers` undoes it.
 
 ## The command line tool
 
 ```powershell
 cargo build --release
-.\target\release\vela-cli.exe probe <URL>
-.\target\release\vela-cli.exe get <URL> -o C:\Downloads
-.\target\release\vela-cli.exe list
-.\target\release\vela-cli.exe resume 1
+.\target\release\nexload-cli.exe probe <URL>
+.\target\release\nexload-cli.exe get <URL> -o C:\Downloads
+.\target\release\nexload-cli.exe list
+.\target\release\nexload-cli.exe resume 1
 ```
 
-Ctrl+C pauses a download. The list and the logs are in `%LOCALAPPDATA%\Vela\cli`.
+Ctrl+C pauses a download. The list and the logs are in `%LOCALAPPDATA%\Nexload\cli`.
 
 More that `get` can do: `-c 8` for a fixed number of connections, `-l 1000000` for a speed
 limit, `-m <URL>` for a mirror, `--checksum <HEX>` to verify the file, and `-s` to fetch the
@@ -69,24 +69,24 @@ beginning first. These work with every command: `--bond` uses all internet conne
 once, `--smart` makes room for other programs, and `--dns cloudflare` encrypts DNS.
 
 ```powershell
-.\target\release\vela-cli.exe zip <URL>
-.\target\release\vela-cli.exe zip <URL> "folder/one file.txt" -o C:\Downloads
-.\target\release\vela-cli.exe metalink file.meta4 -o C:\Downloads
-.\target\release\vela-cli.exe refresh 1 <NEW URL>
-.\target\release\vela-cli.exe interfaces
+.\target\release\nexload-cli.exe zip <URL>
+.\target\release\nexload-cli.exe zip <URL> "folder/one file.txt" -o C:\Downloads
+.\target\release\nexload-cli.exe metalink file.meta4 -o C:\Downloads
+.\target\release\nexload-cli.exe refresh 1 <NEW URL>
+.\target\release\nexload-cli.exe interfaces
 ```
 
 To try a server with a limited speed per connection, start the test server in one terminal:
 
 ```powershell
-.\target\release\vela-testserver.exe 8099
+.\target\release\nexload-testserver.exe 8099
 ```
 
 and compare one connection with eight in another:
 
 ```powershell
-.\target\release\vela-cli.exe get "http://127.0.0.1:8099/file/100000000?conn_bps=4000000" -n one.bin -c 1
-.\target\release\vela-cli.exe get "http://127.0.0.1:8099/file/100000000?conn_bps=4000000" -n eight.bin -c 8
+.\target\release\nexload-cli.exe get "http://127.0.0.1:8099/file/100000000?conn_bps=4000000" -n one.bin -c 1
+.\target\release\nexload-cli.exe get "http://127.0.0.1:8099/file/100000000?conn_bps=4000000" -n eight.bin -c 8
 ```
 
 ## Development
@@ -104,7 +104,7 @@ pnpm check
 pnpm test
 ```
 
-`vela-cli bench` compares connection strategies on simulated servers; results are in
+`nexload-cli bench` compares connection strategies on simulated servers; results are in
 [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md). What has to be tested by hand is described in
 [`docs/TESTING.md`](docs/TESTING.md).
 
@@ -114,7 +114,7 @@ pnpm test
 powershell -ExecutionPolicy Bypass -File scripts\release.ps1
 ```
 
-makes the installer and the portable zip in `target\release\bundle\vela`. The version is in
+makes the installer and the portable zip in `target\release\bundle\nexload`. The version is in
 [`Cargo.toml`](Cargo.toml).
 
 ### Updates
@@ -124,7 +124,7 @@ Copies made as above do not look for updates. To make ones that do:
 1. Once, create a pair of keys **outside of this folder**, and choose a password:
 
    ```powershell
-   cd app; pnpm tauri signer generate -w $HOME\vela-update.key
+   cd app; pnpm tauri signer generate -w $HOME\nexload-update.key
    ```
 
    Keep the private key and its password safe, with a copy. Whoever has them can install anything
@@ -134,11 +134,11 @@ Copies made as above do not look for updates. To make ones that do:
 
    ```powershell
    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = '<password>'
-   .\scripts\release.ps1 -UpdateUrl https://example.com/vela -KeyFile $HOME\vela-update.key -Notes 'What is new'
+   .\scripts\release.ps1 -UpdateUrl https://example.com/nexload -KeyFile $HOME\nexload-update.key -Notes 'What is new'
    ```
 
-3. Put the files from `target\release\bundle\vela` there. `latest.json` comes last, because that
-   is where Vela looks once a day.
+3. Put the files from `target\release\bundle\nexload` there. `latest.json` comes last, because that
+   is where Nexload looks once a day.
 
 For GitHub, use `https://github.com/<owner>/<repository>/releases/latest/download` as the address
 and attach the files to a release. The repository has to be public.

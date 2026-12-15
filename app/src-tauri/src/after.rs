@@ -3,10 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use nexload_engine::{Download, DownloadId, State};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_opener::OpenerExt;
-use vela_engine::{Download, DownloadId, State};
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
 use crate::backend::Backend;

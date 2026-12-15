@@ -1,13 +1,13 @@
 //! Measures what it costs to write the last part of a large new file first, with and
 //! without the sparse flag. Results are recorded in docs/ARCHITECTURE.md.
 //!
-//! Usage: `cargo run --release -p vela-engine --example allocation -- FOLDER [GIGABYTES]`
+//! Usage: `cargo run --release -p nexload-engine --example allocation -- FOLDER [GIGABYTES]`
 
 use std::fs::{File, remove_file};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use vela_engine::platform::{NativePlatform, Platform};
+use nexload_engine::platform::{NativePlatform, Platform};
 
 const BLOCK: usize = 1 << 20;
 const SEGMENTS: u64 = 8;

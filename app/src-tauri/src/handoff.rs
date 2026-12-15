@@ -7,9 +7,9 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use nexload_engine::{Engine, FileInfo};
+use nexload_ipc::{Address, Link};
 use serde::Serialize;
-use vela_engine::{Engine, FileInfo};
-use vela_ipc::{Address, Link};
 
 use crate::error::{UiError, UiResult};
 
@@ -230,7 +230,7 @@ fn essence(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vela_ipc::FileHint;
+    use nexload_ipc::FileHint;
 
     fn link(name: Option<&str>, size: Option<u64>) -> Link {
         let address = |url: &str| Address {

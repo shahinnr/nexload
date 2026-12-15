@@ -1,39 +1,39 @@
 {
   "name": {
-    "message": "Vela – Gestor de descargas"
+    "message": "Nexload – Gestor de descargas"
   },
   "description": {
-    "message": "Pasa las descargas al gestor de descargas Vela de tu equipo."
+    "message": "Pasa las descargas al gestor de descargas Nexload de tu equipo."
   },
   "menu_link": {
-    "message": "Descargar con Vela"
+    "message": "Descargar con Nexload"
   },
   "menu_all": {
-    "message": "Descargar todos los enlaces con Vela…"
+    "message": "Descargar todos los enlaces con Nexload…"
   },
   "popup_connected": {
     "message": "Conectado"
   },
   "popup_disabled": {
-    "message": "Desactivado en los ajustes de Vela"
+    "message": "Desactivado en los ajustes de Nexload"
   },
   "popup_notRunning": {
-    "message": "Vela está cerrado y se inicia cuando hace falta"
+    "message": "Nexload está cerrado y se inicia cuando hace falta"
   },
   "popup_notInstalled": {
-    "message": "No se ha encontrado Vela. Instálalo e inícialo una vez."
+    "message": "No se ha encontrado Nexload. Instálalo e inícialo una vez."
   },
   "popup_oldExtension": {
-    "message": "Esta extensión es demasiado antigua para tu Vela. Actualízala."
+    "message": "Esta extensión es demasiado antigua para tu Nexload. Actualízala."
   },
   "popup_oldApp": {
-    "message": "Tu Vela es demasiado antiguo para esta extensión. Actualízalo."
+    "message": "Tu Nexload es demasiado antiguo para esta extensión. Actualízalo."
   },
   "popup_invalid": {
-    "message": "Vela no ha entendido la solicitud."
+    "message": "Nexload no ha entendido la solicitud."
   },
   "popup_internal": {
-    "message": "Vela no ha podido hacerlo. Su registro explica por qué."
+    "message": "Nexload no ha podido hacerlo. Su registro explica por qué."
   },
   "popup_closedPage": {
     "message": "El navegador no deja que las extensiones lean esta página."
@@ -72,7 +72,7 @@
     "message": "Elegir enlaces de esta página…"
   },
   "popup_open": {
-    "message": "Abrir Vela"
+    "message": "Abrir Nexload"
   },
   "picker_title": {
     "message": "Elige los enlaces que quieres descargar"

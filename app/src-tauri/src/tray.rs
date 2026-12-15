@@ -1,10 +1,10 @@
 //! The icon next to the clock.
 
+use nexload_engine::APP_NAME;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
-use vela_engine::APP_NAME;
 
 use crate::backend::Backend;
 use crate::windows;

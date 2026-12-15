@@ -281,8 +281,8 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
         let dir = tempfile::tempdir().unwrap();
         let name = |name: &str| dir.path().join(name);
-        fs::write(name("a.mp4.vela"), "film").unwrap();
-        fs::hard_link(name("a.mp4.vela"), name("second.mp4")).unwrap();
+        fs::write(name("a.mp4.nexload"), "film").unwrap();
+        fs::hard_link(name("a.mp4.nexload"), name("second.mp4")).unwrap();
         // Many programs let others read and write, but not delete.
         let player = fs::OpenOptions::new()
             .read(true)
@@ -290,7 +290,7 @@ mod tests {
             .open(name("second.mp4"))
             .unwrap();
         WindowsPlatform
-            .rename_new(&name("a.mp4.vela"), &name("a.mp4"))
+            .rename_new(&name("a.mp4.nexload"), &name("a.mp4"))
             .unwrap();
         drop(player);
         fs::remove_file(name("second.mp4")).unwrap();

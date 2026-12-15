@@ -49,7 +49,7 @@ pub use task::{Runner, RunnerFuture, Task, TaskProgress};
 pub use zip::{Compression, ZipEntry};
 
 /// The product name. Everything that shows or derives from it uses this constant.
-pub const APP_NAME: &str = "Vela";
+pub const APP_NAME: &str = "Nexload";
 
 /// Ending of unfinished files.
 pub(crate) fn temp_suffix() -> String {

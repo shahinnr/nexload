@@ -5,12 +5,12 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
-use vela_testserver::{FileSpec, TestServer, first_mismatch};
+use nexload_testserver::{FileSpec, TestServer, first_mismatch};
 
 const MB: u64 = 1 << 20;
 
-fn vela(dir: &Path, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_vela-cli"));
+fn nexload(dir: &Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_nexload-cli"));
     command
         .args(["--proxy", "direct", "--data-dir"])
         .arg(dir.join("data"))
@@ -34,7 +34,7 @@ async fn killed_download_resumes_byte_exact() {
     let out = dir.path().join("out");
 
     let args = ["get", &url, "-o", out.to_str().unwrap()];
-    let mut child = vela(dir.path(), &args)
+    let mut child = nexload(dir.path(), &args)
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
@@ -50,13 +50,13 @@ async fn killed_download_resumes_byte_exact() {
     child.wait().unwrap();
     assert!(!out.join("crash.bin").exists());
 
-    let list = run(vela(dir.path(), &["list"])).await;
+    let list = run(nexload(dir.path(), &["list"])).await;
     let list = String::from_utf8(list.stdout).unwrap();
     assert!(list.contains("paused"), "{list}");
 
     server.update("/crash.bin", |s| s.connection_bps = None);
     let before = server.stats().body_bytes();
-    let resumed = run(vela(dir.path(), &["resume", "1"])).await;
+    let resumed = run(nexload(dir.path(), &["resume", "1"])).await;
     assert!(resumed.status.success(), "{resumed:?}");
 
     let mut file = File::open(out.join("crash.bin")).unwrap();
@@ -73,7 +73,7 @@ async fn failures_are_reported() {
     let dir = tempfile::tempdir().unwrap();
     let url = server.url("/missing");
     let out = dir.path().join("out");
-    let output = run(vela(
+    let output = run(nexload(
         dir.path(),
         &["get", &url, "-o", out.to_str().unwrap()],
     ))

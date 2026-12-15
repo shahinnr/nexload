@@ -1,39 +1,39 @@
 {
   "name": {
-    "message": "Vela – Gerenciador de downloads"
+    "message": "Nexload – Gerenciador de downloads"
   },
   "description": {
-    "message": "Passa os downloads para o gerenciador Vela no seu computador."
+    "message": "Passa os downloads para o gerenciador Nexload no seu computador."
   },
   "menu_link": {
-    "message": "Baixar com o Vela"
+    "message": "Baixar com o Nexload"
   },
   "menu_all": {
-    "message": "Baixar todos os links com o Vela…"
+    "message": "Baixar todos os links com o Nexload…"
   },
   "popup_connected": {
     "message": "Conectado"
   },
   "popup_disabled": {
-    "message": "Desativado nas configurações do Vela"
+    "message": "Desativado nas configurações do Nexload"
   },
   "popup_notRunning": {
-    "message": "O Vela está fechado e inicia quando necessário"
+    "message": "O Nexload está fechado e inicia quando necessário"
   },
   "popup_notInstalled": {
-    "message": "O Vela não foi encontrado. Instale-o e inicie-o uma vez."
+    "message": "O Nexload não foi encontrado. Instale-o e inicie-o uma vez."
   },
   "popup_oldExtension": {
-    "message": "Esta extensão é antiga demais para o seu Vela. Atualize-a."
+    "message": "Esta extensão é antiga demais para o seu Nexload. Atualize-a."
   },
   "popup_oldApp": {
-    "message": "O seu Vela é antigo demais para esta extensão. Atualize-o."
+    "message": "O seu Nexload é antigo demais para esta extensão. Atualize-o."
   },
   "popup_invalid": {
-    "message": "O Vela não entendeu o pedido."
+    "message": "O Nexload não entendeu o pedido."
   },
   "popup_internal": {
-    "message": "O Vela não conseguiu fazer isso. O registro diz por quê."
+    "message": "O Nexload não conseguiu fazer isso. O registro diz por quê."
   },
   "popup_closedPage": {
     "message": "O navegador não deixa extensões lerem esta página."
@@ -72,7 +72,7 @@
     "message": "Escolher links desta página…"
   },
   "popup_open": {
-    "message": "Abrir o Vela"
+    "message": "Abrir o Nexload"
   },
   "picker_title": {
     "message": "Escolha os links para baixar"

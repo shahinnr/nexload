@@ -1,6 +1,6 @@
 //! Decides who finds out what a page has to offer.
 
-use vela_engine::{Engine, Error, ErrorKind, Result};
+use nexload_engine::{Engine, Error, ErrorKind, Result};
 
 use crate::components::{Component, Components};
 use crate::{Choice, Headers, Kind, Media, Source, streams, ytdlp};
@@ -213,7 +213,7 @@ fn kind_of(name: &str, content_type: Option<&str>) -> Option<FileKind> {
     }
 }
 
-fn file_choice(found: &Found, kind: Kind, file: &vela_engine::FileInfo) -> Choice {
+fn file_choice(found: &Found, kind: Kind, file: &nexload_engine::FileInfo) -> Choice {
     let extension = file.file_name.rsplit_once('.').map_or("", |(_, e)| e);
     Choice {
         kind,

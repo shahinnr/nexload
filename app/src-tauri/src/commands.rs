@@ -4,16 +4,16 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use nexload_engine::platform::InterfaceKind;
+use nexload_engine::{
+    APP_NAME, AddDownload, Checksum, Compression, DNS_PROVIDERS, Download, DownloadId, ErrorKind,
+    QueueId, State as Phase, Usage, filename,
+};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
-use vela_engine::platform::InterfaceKind;
-use vela_engine::{
-    APP_NAME, AddDownload, Checksum, Compression, DNS_PROVIDERS, Download, DownloadId, ErrorKind,
-    QueueId, State as Phase, Usage, filename,
-};
 
 use crate::after::{After, Extra};
 use crate::backend::Backend;
@@ -347,7 +347,7 @@ pub struct ZipEntryView {
 #[tauri::command]
 pub async fn zip_entries(backend: State<'_, Backend>, url: String) -> UiResult<Vec<ZipEntryView>> {
     let entries = backend.engine.zip_entries(&url, &[]).await?;
-    let view = |e: vela_engine::ZipEntry| ZipEntryView {
+    let view = |e: nexload_engine::ZipEntry| ZipEntryView {
         problem: if e.encrypted {
             Some("encrypted")
         } else if matches!(e.compression, Compression::Unsupported(_)) {

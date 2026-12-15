@@ -1,6 +1,6 @@
 //! Whole downloads with the real programs, from streams that ffmpeg makes for the test.
 //!
-//! Needs `VELA_TOOLS`, a folder with `ffmpeg.exe`, `ffprobe.exe`, `yt-dlp.exe` and
+//! Needs `NEXLOAD_TOOLS`, a folder with `ffmpeg.exe`, `ffprobe.exe`, `yt-dlp.exe` and
 //! `deno.exe` somewhere in it. Without it, these tests do nothing.
 #![cfg(windows)]
 
@@ -9,13 +9,13 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tempfile::TempDir;
-use tokio::time::{sleep, timeout};
-use vela_engine::{
+use nexload_engine::{
     AddDownload, Download, DownloadId, Engine, EngineConfig, ErrorKind, ProxySetting, State,
 };
-use vela_media::{Components, Found, Kind, Media, MediaRunner, Page, inspect};
-use vela_testserver::{FileSpec, TestServer};
+use nexload_media::{Components, Found, Kind, Media, MediaRunner, Page, inspect};
+use nexload_testserver::{FileSpec, TestServer};
+use tempfile::TempDir;
+use tokio::time::{sleep, timeout};
 
 fn find(folder: &Path, name: &str) -> Option<PathBuf> {
     if folder.join(name).is_file() {
@@ -29,8 +29,8 @@ fn find(folder: &Path, name: &str) -> Option<PathBuf> {
 }
 
 fn tool(name: &str) -> PathBuf {
-    let tools = std::env::var_os("VELA_TOOLS").expect("checked before");
-    find(Path::new(&tools), name).unwrap_or_else(|| panic!("{name} is not in VELA_TOOLS"))
+    let tools = std::env::var_os("NEXLOAD_TOOLS").expect("checked before");
+    find(Path::new(&tools), name).unwrap_or_else(|| panic!("{name} is not in NEXLOAD_TOOLS"))
 }
 
 struct Bench {
@@ -42,8 +42,8 @@ struct Bench {
 
 impl Bench {
     async fn new() -> Option<Self> {
-        if std::env::var_os("VELA_TOOLS").is_none() {
-            eprintln!("skipped: VELA_TOOLS is not set");
+        if std::env::var_os("NEXLOAD_TOOLS").is_none() {
+            eprintln!("skipped: NEXLOAD_TOOLS is not set");
             return None;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -117,7 +117,7 @@ impl Bench {
             .add(path, FileSpec::with_body(body.as_bytes().to_vec()))
     }
 
-    async fn look(&self, url: &str) -> vela_engine::Result<Media> {
+    async fn look(&self, url: &str) -> nexload_engine::Result<Media> {
         let page = Page {
             title: Some("Test".into()),
             found: vec![Found {
@@ -315,7 +315,7 @@ async fn what_cannot_be_downloaded_is_said_before() {
     let locked = "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://1\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n";
     let locked = bench.put("/locked.m3u8", &list(locked, "#EXT-X-ENDLIST\n"));
     let live = bench.put("/live.m3u8", &list("", ""));
-    let kind = |r: vela_engine::Result<Media>| r.unwrap_err().kind;
+    let kind = |r: nexload_engine::Result<Media>| r.unwrap_err().kind;
     assert_eq!(kind(bench.look(&locked).await), ErrorKind::DrmProtected);
     assert_eq!(kind(bench.look(&live).await), ErrorKind::LiveStream);
     let text = bench.put("/x.txt", "hello");
@@ -349,7 +349,7 @@ async fn a_page_is_left_to_ytdlp() {
     assert_eq!(probe(&path(&song)).0, ["mp3"]);
 }
 
-/// Needs the internet: `cargo test -p vela-media -- --ignored --nocapture youtube`.
+/// Needs the internet: `cargo test -p nexload-media -- --ignored --nocapture youtube`.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "uses the internet"]
 async fn youtube() {

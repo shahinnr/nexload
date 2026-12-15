@@ -1,13 +1,13 @@
 # Benchmarks
 
-`vela-cli bench` downloads from a simulated server on the same computer, which answers after
+`nexload-cli bench` downloads from a simulated server on the same computer, which answers after
 50 ms, and compares one connection, a fixed number, and the adaptive controller. Every file
 is compared byte by byte afterwards; that is not part of the time.
 
 ```powershell
 cargo build --release
-.\target\release\vela-cli.exe bench D:\temp
-.\target\release\vela-cli.exe bench D:\temp --filter "cut off"
+.\target\release\nexload-cli.exe bench D:\temp
+.\target\release\nexload-cli.exe bench D:\temp --filter "cut off"
 ```
 
 A complete run takes about 15 minutes. Other programs, above all compilers, distort it.

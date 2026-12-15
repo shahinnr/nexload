@@ -18,7 +18,7 @@ pub fn app(program: &Path) -> io::Result<()> {
     }
     let start = |flags| {
         Command::new(program)
-            .arg(vela_ipc::HIDDEN)
+            .arg(nexload_ipc::HIDDEN)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())

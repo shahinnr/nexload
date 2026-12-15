@@ -4,10 +4,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use nexload_engine::{Engine, EngineConfig, ErrorKind, ProxySetting};
+use nexload_media::{Component, Components, Unpack};
+use nexload_testserver::{FileSpec, TestServer};
 use tempfile::TempDir;
-use vela_engine::{Engine, EngineConfig, ErrorKind, ProxySetting};
-use vela_media::{Component, Components, Unpack};
-use vela_testserver::{FileSpec, TestServer};
 
 struct Bench {
     dir: TempDir,
@@ -25,7 +25,10 @@ fn unpack() -> Unpack {
     Arc::new(|archive: PathBuf| {
         Box::pin(async move {
             if archive.extension().is_some_and(|e| e == "7z") {
-                return Err(vela_engine::Error::new(ErrorKind::InvalidArchive, "no 7z"));
+                return Err(nexload_engine::Error::new(
+                    ErrorKind::InvalidArchive,
+                    "no 7z",
+                ));
             }
             let folder = archive.with_extension("");
             std::fs::create_dir_all(folder.join("bin")).unwrap();

@@ -4,10 +4,10 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use nexload_engine::{QueueId, State, WhenDone};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::task::JoinHandle;
-use vela_engine::{QueueId, State, WhenDone};
 
 use crate::backend::Backend;
 use crate::error::UiResult;
@@ -150,6 +150,6 @@ async fn act(app: &AppHandle, action: WhenDone) {
     };
     if let Err(error) = result {
         tracing::error!(%error, action = action.as_str(), "cannot change the power state");
-        notify::problem(app, vela_engine::APP_NAME, "power");
+        notify::problem(app, nexload_engine::APP_NAME, "power");
     }
 }

@@ -1,39 +1,39 @@
 {
   "name": {
-    "message": "Vela – менеджер загрузок"
+    "message": "Nexload – менеджер загрузок"
   },
   "description": {
-    "message": "Передаёт загрузки менеджеру Vela на вашем компьютере."
+    "message": "Передаёт загрузки менеджеру Nexload на вашем компьютере."
   },
   "menu_link": {
-    "message": "Скачать с помощью Vela"
+    "message": "Скачать с помощью Nexload"
   },
   "menu_all": {
-    "message": "Скачать все ссылки с помощью Vela…"
+    "message": "Скачать все ссылки с помощью Nexload…"
   },
   "popup_connected": {
     "message": "Подключено"
   },
   "popup_disabled": {
-    "message": "Выключено в настройках Vela"
+    "message": "Выключено в настройках Nexload"
   },
   "popup_notRunning": {
-    "message": "Vela закрыта и запустится при необходимости"
+    "message": "Nexload закрыта и запустится при необходимости"
   },
   "popup_notInstalled": {
-    "message": "Vela не найдена. Установите её и запустите один раз."
+    "message": "Nexload не найдена. Установите её и запустите один раз."
   },
   "popup_oldExtension": {
-    "message": "Это расширение слишком старое для вашей версии Vela. Обновите его."
+    "message": "Это расширение слишком старое для вашей версии Nexload. Обновите его."
   },
   "popup_oldApp": {
-    "message": "Ваша версия Vela слишком старая для этого расширения. Обновите её."
+    "message": "Ваша версия Nexload слишком старая для этого расширения. Обновите её."
   },
   "popup_invalid": {
-    "message": "Vela не поняла запрос."
+    "message": "Nexload не поняла запрос."
   },
   "popup_internal": {
-    "message": "Vela не смогла это сделать. Причина указана в журнале."
+    "message": "Nexload не смогла это сделать. Причина указана в журнале."
   },
   "popup_closedPage": {
     "message": "Браузер не позволяет расширениям читать эту страницу."
@@ -72,7 +72,7 @@
     "message": "Выбрать ссылки с этой страницы…"
   },
   "popup_open": {
-    "message": "Открыть Vela"
+    "message": "Открыть Nexload"
   },
   "picker_title": {
     "message": "Выберите ссылки для загрузки"

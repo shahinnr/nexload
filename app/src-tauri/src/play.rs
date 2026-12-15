@@ -7,9 +7,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use nexload_engine::{Download, DownloadId, State as Phase};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
-use vela_engine::{Download, DownloadId, State as Phase};
 
 use crate::backend::Backend;
 use crate::error::{UiError, UiResult};
@@ -23,7 +23,7 @@ const PLAYABLE: &[&str] = &[
 ];
 
 fn folder(download: &Download) -> PathBuf {
-    let name = format!(".vela-play-{}", download.id);
+    let name = format!(".nexload-play-{}", download.id);
     download.directory.join(name)
 }
 
@@ -120,7 +120,7 @@ pub fn ended(app: &AppHandle, id: DownloadId) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let backend = app.state::<Backend>();
-        let name = format!(".vela-play-{id}");
+        let name = format!(".nexload-play-{id}");
         if played(&backend).await.iter().any(|f| f.ends_with(&name)) {
             tidy(&backend).await;
         }
@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn a_second_name_shows_what_is_there() {
         let dir = tempfile::tempdir().unwrap();
-        let (data, folder) = (dir.path().join("a.mp4.vela"), dir.path().join("play"));
+        let (data, folder) = (dir.path().join("a.mp4.nexload"), dir.path().join("play"));
         std::fs::write(&data, "fi").unwrap();
         let file = second_name(&data, &folder, "a.mp4").unwrap();
         // Again, after more has arrived.

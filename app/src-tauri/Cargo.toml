@@ -1,18 +1,18 @@
 [package]
-name = "vela-app"
+name = "nexload-app"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
-default-run = "vela"
+default-run = "nexload"
 
 [[bin]]
-name = "vela"
+name = "nexload"
 path = "src/main.rs"
 
 # Here and not in its own package, because the installer takes all programs of this one.
 [[bin]]
-name = "vela-native-host"
-path = "src/bin/vela-native-host.rs"
+name = "nexload-native-host"
+path = "src/bin/nexload-native-host.rs"
 
 [lints]
 workspace = true
@@ -36,10 +36,10 @@ tracing = "0.1"
 tracing-appender = "0.2.5"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 url = "2.5.9"
-vela-engine = { version = "0.1.0", path = "../../crates/engine" }
-vela-media = { version = "0.1.0", path = "../../crates/media" }
-vela-ipc = { version = "0.1.0", path = "../../crates/ipc" }
-vela-native-host = { version = "0.1.0", path = "../../crates/native-host" }
+nexload-engine = { version = "0.1.0", path = "../../crates/engine" }
+nexload-media = { version = "0.1.0", path = "../../crates/media" }
+nexload-ipc = { version = "0.1.0", path = "../../crates/ipc" }
+nexload-native-host = { version = "0.1.0", path = "../../crates/native-host" }
 tauri-plugin-updater = "2"
 # Not used directly: gives the updater proxies of the kind socks5://.
 reqwest = { version = "0.13", default-features = false, features = ["socks"] }

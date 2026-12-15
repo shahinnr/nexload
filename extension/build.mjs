@@ -26,7 +26,7 @@ const common = {
     default_icon: { 16: 'icons/16.png', 32: 'icons/32.png' },
   },
   permissions: [
-    'contextMenus', // "Download with Vela"
+    'contextMenus', // "Download with Nexload"
     'cookies', // downloads that need a login
     'downloads', // taking them from the browser
     'nativeMessaging', // talking to the program
@@ -56,7 +56,7 @@ const targets = {
   firefox: {
     ...common,
     browser_specific_settings: {
-      gecko: { id: 'extension@vela.app', strict_min_version: '128.0' },
+      gecko: { id: 'extension@nexload.app', strict_min_version: '128.0' },
     },
     background: { scripts: ['background.js'] },
   },

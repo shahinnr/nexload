@@ -85,7 +85,7 @@ impl User {
 
 /// One pipe per user, and another one for every copy with its own data.
 pub fn name() -> io::Result<String> {
-    let mut name = format!(r"\\.\pipe\vela-{}", User::current()?.text()?);
+    let mut name = format!(r"\\.\pipe\nexload-{}", User::current()?.text()?);
     if let Some(folder) = std::env::var_os(DATA_DIR) {
         let mut hasher = DefaultHasher::new();
         folder.hash(&mut hasher);
@@ -207,13 +207,13 @@ mod tests {
     #[test]
     fn the_name_contains_the_user() {
         let name = name().unwrap();
-        assert!(name.starts_with(r"\\.\pipe\vela-S-1-"), "{name}");
+        assert!(name.starts_with(r"\\.\pipe\nexload-S-1-"), "{name}");
         OnlyThisUser::new().unwrap().with(|p| assert!(!p.is_null()));
     }
 
     #[test]
     fn nobody_is_there() {
-        let error = connect(r"\\.\pipe\vela-nobody").unwrap_err();
+        let error = connect(r"\\.\pipe\nexload-nobody").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
     }
 }

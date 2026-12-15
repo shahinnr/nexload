@@ -6,15 +6,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_opener::OpenerExt;
-use vela_engine::{AddDownload, DownloadId, ErrorKind};
-use vela_ipc::{Address, MediaPage};
-use vela_media::{
+use nexload_engine::{AddDownload, DownloadId, ErrorKind};
+use nexload_ipc::{Address, MediaPage};
+use nexload_media::{
     Component, ComponentState, Components, Found, InstallProgress, Kind, Media, Page, Subtitle,
     Unpack, inspect,
 };
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::after::Extra;
 use crate::backend::Backend;
@@ -86,7 +86,7 @@ pub fn components(data_dir: &std::path::Path) -> Arc<Components> {
                     "disk_full" => ErrorKind::DiskFull,
                     _ => ErrorKind::InvalidArchive,
                 };
-                vela_engine::Error::new(kind, problem.message)
+                nexload_engine::Error::new(kind, problem.message)
             })
         })
     });
@@ -431,7 +431,7 @@ pub async fn install_components(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vela_ipc::MediaFile;
+    use nexload_ipc::MediaFile;
 
     #[test]
     fn every_address_keeps_its_own_headers() {

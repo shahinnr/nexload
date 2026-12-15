@@ -9,13 +9,13 @@ the traffic through the chosen adapter. This guide does.
 You need two connections with different providers, for example Ethernet or Wi-Fi, and a
 phone connected by USB with tethering turned on. **This uses the phone's data plan.**
 
-Turn off any VPN first. While one is active, it is the preferred connection, and Vela does
+Turn off any VPN first. While one is active, it is the preferred connection, and Nexload does
 not combine it with direct ones.
 
 1. Both connections must be listed, the one that Windows prefers first:
 
    ```powershell
-   .\target\release\vela-cli.exe interfaces
+   .\target\release\nexload-cli.exe interfaces
    ```
 
    The phone usually shows up as `Ethernet`. Note the numbers under "this month".
@@ -26,7 +26,7 @@ not combine it with direct ones.
    visitor or is faster than either line:
 
    ```powershell
-   .\target\release\vela-cli.exe --bond get <URL> -o C:\Downloads
+   .\target\release\nexload-cli.exe --bond get <URL> -o C:\Downloads
    ```
 
 4. Expected:
@@ -38,7 +38,7 @@ not combine it with direct ones.
    connection and finish.
 
 If only one adapter carries traffic, look for "dropping a network interface" in the log in
-`%LOCALAPPDATA%\Vela\cli\logs`. Some servers refuse a second address; that is detected and
+`%LOCALAPPDATA%\Nexload\cli\logs`. Some servers refuse a second address; that is detected and
 remembered for 30 days, so try another server.
 
 ## Metered connections
@@ -77,11 +77,11 @@ once, excluded sites, pausing, and starting the program. These are left:
 
 ## Videos
 
-`cargo test` skips the tests that need the real programs, unless `VELA_TOOLS` names a folder
+`cargo test` skips the tests that need the real programs, unless `NEXLOAD_TOOLS` names a folder
 with `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe` and `deno.exe` somewhere in it:
 
 ```powershell
-$env:VELA_TOOLS = "$env:LOCALAPPDATA\Vela\components"; cargo test -p vela-media
+$env:NEXLOAD_TOOLS = "$env:LOCALAPPDATA\Nexload\components"; cargo test -p nexload-media
 ```
 
 The button was tried in Chrome, Edge and Firefox on pages of our own: players with overlays and

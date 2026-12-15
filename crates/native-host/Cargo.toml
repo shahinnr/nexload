@@ -1,5 +1,5 @@
 [package]
-name = "vela-native-host"
+name = "nexload-native-host"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -10,7 +10,7 @@ workspace = true
 [dependencies]
 serde = "1"
 serde_json = "1"
-vela-ipc = { version = "0.1.0", path = "../ipc" }
+nexload-ipc = { version = "0.1.0", path = "../ipc" }
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Threading"] }

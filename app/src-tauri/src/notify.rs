@@ -1,8 +1,8 @@
 //! Windows notifications about downloads that ended.
 
+use nexload_engine::{APP_NAME, State};
 use tauri::{AppHandle, Manager};
 use tauri_winrt_notification::Toast;
-use vela_engine::{APP_NAME, State};
 
 use crate::backend::Backend;
 use crate::hub::DownloadView;

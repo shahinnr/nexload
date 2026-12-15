@@ -9,15 +9,15 @@ use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use nexload_engine::{
+    Download, DownloadId, Engine, Error, ErrorKind, Event, Progress, QueueId, SegmentProgress,
+    State, WhenDone, filename,
+};
 use serde::Serialize;
 use tokio::sync::Notify;
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::{Instant, MissedTickBehavior, interval};
-use vela_engine::{
-    Download, DownloadId, Engine, Error, ErrorKind, Event, Progress, QueueId, SegmentProgress,
-    State, WhenDone, filename,
-};
 
 use crate::after::{Extra, Outcome, Problem};
 

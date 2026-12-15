@@ -2,11 +2,11 @@
 
 use std::path::PathBuf;
 
+use nexload_engine::platform::Date;
+use nexload_engine::{AddDownload, DownloadId, Queue, QueueId, QueueSettings, Schedule, WhenDone};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
-use vela_engine::platform::Date;
-use vela_engine::{AddDownload, DownloadId, Queue, QueueId, QueueSettings, Schedule, WhenDone};
 
 use crate::after::Extra;
 use crate::backend::Backend;

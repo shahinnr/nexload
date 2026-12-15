@@ -160,7 +160,7 @@ mod tests {
     #[test]
     fn only_installed_copies_update() {
         let folder = tempfile::tempdir().unwrap();
-        let exe = folder.path().join("vela.exe");
+        let exe = folder.path().join("nexload.exe");
         assert!(!is_installed(&exe));
         std::fs::write(folder.path().join("uninstall.exe"), "").unwrap();
         assert!(is_installed(&exe));

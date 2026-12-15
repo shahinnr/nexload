@@ -4,10 +4,10 @@
 ; An open browser keeps that program running, so it can neither be replaced nor deleted. But
 ; it can be moved: the browser goes on with the old one until it is closed.
 !macro MOVE_NATIVE_HOST_AWAY
-  ${If} ${FileExists} "$INSTDIR\vela-native-host.exe"
+  ${If} ${FileExists} "$INSTDIR\nexload-native-host.exe"
     GetTempFileName $0
     Delete $0
-    Rename "$INSTDIR\vela-native-host.exe" $0
+    Rename "$INSTDIR\nexload-native-host.exe" $0
     ; Works if it was not running. Otherwise Windows cleans up the folder at some time.
     Delete $0
   ${EndIf}
@@ -52,13 +52,13 @@
 !macro NSIS_HOOK_POSTUNINSTALL
   ${If} $DeleteAppDataCheckboxState = 1
   ${AndIf} $UpdateMode <> 1
-    Delete "$LOCALAPPDATA\Vela\downloads.db"
-    Delete "$LOCALAPPDATA\Vela\downloads.db-shm"
-    Delete "$LOCALAPPDATA\Vela\downloads.db-wal"
-    RMDir /r "$LOCALAPPDATA\Vela\logs"
-    RMDir /r "$LOCALAPPDATA\Vela\webview"
-    RMDir /r "$LOCALAPPDATA\Vela\components"
-    RMDir /r "$LOCALAPPDATA\Vela\cli"
-    RMDir "$LOCALAPPDATA\Vela"
+    Delete "$LOCALAPPDATA\Nexload\downloads.db"
+    Delete "$LOCALAPPDATA\Nexload\downloads.db-shm"
+    Delete "$LOCALAPPDATA\Nexload\downloads.db-wal"
+    RMDir /r "$LOCALAPPDATA\Nexload\logs"
+    RMDir /r "$LOCALAPPDATA\Nexload\webview"
+    RMDir /r "$LOCALAPPDATA\Nexload\components"
+    RMDir /r "$LOCALAPPDATA\Nexload\cli"
+    RMDir "$LOCALAPPDATA\Nexload"
   ${EndIf}
 !macroend

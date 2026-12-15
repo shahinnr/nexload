@@ -1,39 +1,39 @@
 {
   "name": {
-    "message": "ولا – مدیریت دانلود"
+    "message": "Nexload – مدیریت دانلود"
   },
   "description": {
-    "message": "دانلودها را به برنامهٔ مدیریت دانلود Vela روی کامپیوترتان می‌سپارد."
+    "message": "دانلودها را به برنامهٔ مدیریت دانلود Nexload روی کامپیوترتان می‌سپارد."
   },
   "menu_link": {
-    "message": "دانلود با Vela"
+    "message": "دانلود با Nexload"
   },
   "menu_all": {
-    "message": "دانلود همهٔ لینک‌ها با Vela…"
+    "message": "دانلود همهٔ لینک‌ها با Nexload…"
   },
   "popup_connected": {
     "message": "متصل"
   },
   "popup_disabled": {
-    "message": "در تنظیمات Vela خاموش شده است"
+    "message": "در تنظیمات Nexload خاموش شده است"
   },
   "popup_notRunning": {
-    "message": "Vela بسته است و هر وقت لازم شود باز می‌شود"
+    "message": "Nexload بسته است و هر وقت لازم شود باز می‌شود"
   },
   "popup_notInstalled": {
-    "message": "Vela پیدا نشد. آن را نصب و یک بار اجرا کنید."
+    "message": "Nexload پیدا نشد. آن را نصب و یک بار اجرا کنید."
   },
   "popup_oldExtension": {
-    "message": "این افزونه برای Vela شما قدیمی است. به‌روزش کنید."
+    "message": "این افزونه برای Nexload شما قدیمی است. به‌روزش کنید."
   },
   "popup_oldApp": {
-    "message": "Vela شما برای این افزونه قدیمی است. به‌روزش کنید."
+    "message": "Nexload شما برای این افزونه قدیمی است. به‌روزش کنید."
   },
   "popup_invalid": {
-    "message": "Vela این درخواست را نفهمید."
+    "message": "Nexload این درخواست را نفهمید."
   },
   "popup_internal": {
-    "message": "Vela نتوانست این کار را انجام دهد. علت در گزارش برنامه آمده است."
+    "message": "Nexload نتوانست این کار را انجام دهد. علت در گزارش برنامه آمده است."
   },
   "popup_closedPage": {
     "message": "مرورگر اجازه نمی‌دهد افزونه‌ها این صفحه را بخوانند."
@@ -72,7 +72,7 @@
     "message": "انتخاب از لینک‌های این صفحه…"
   },
   "popup_open": {
-    "message": "باز کردن Vela"
+    "message": "باز کردن Nexload"
   },
   "picker_title": {
     "message": "انتخاب لینک‌ها برای دانلود"

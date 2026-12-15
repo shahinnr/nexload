@@ -1,39 +1,39 @@
 {
   "name": {
-    "message": "Vela – डाउनलोड मैनेजर"
+    "message": "Nexload – डाउनलोड मैनेजर"
   },
   "description": {
-    "message": "डाउनलोड आपके कंप्यूटर के डाउनलोड मैनेजर Vela को सौंपता है।"
+    "message": "डाउनलोड आपके कंप्यूटर के डाउनलोड मैनेजर Nexload को सौंपता है।"
   },
   "menu_link": {
-    "message": "Vela से डाउनलोड करें"
+    "message": "Nexload से डाउनलोड करें"
   },
   "menu_all": {
-    "message": "सभी लिंक Vela से डाउनलोड करें…"
+    "message": "सभी लिंक Nexload से डाउनलोड करें…"
   },
   "popup_connected": {
     "message": "कनेक्ट है"
   },
   "popup_disabled": {
-    "message": "Vela की सेटिंग में बंद है"
+    "message": "Nexload की सेटिंग में बंद है"
   },
   "popup_notRunning": {
-    "message": "Vela बंद है और ज़रूरत पड़ने पर शुरू होता है"
+    "message": "Nexload बंद है और ज़रूरत पड़ने पर शुरू होता है"
   },
   "popup_notInstalled": {
-    "message": "Vela नहीं मिला। इसे इंस्टॉल करके एक बार शुरू करें।"
+    "message": "Nexload नहीं मिला। इसे इंस्टॉल करके एक बार शुरू करें।"
   },
   "popup_oldExtension": {
-    "message": "यह एक्सटेंशन आपके Vela के लिए बहुत पुराना है। इसे अपडेट करें।"
+    "message": "यह एक्सटेंशन आपके Nexload के लिए बहुत पुराना है। इसे अपडेट करें।"
   },
   "popup_oldApp": {
-    "message": "आपका Vela इस एक्सटेंशन के लिए बहुत पुराना है। उसे अपडेट करें।"
+    "message": "आपका Nexload इस एक्सटेंशन के लिए बहुत पुराना है। उसे अपडेट करें।"
   },
   "popup_invalid": {
-    "message": "Vela अनुरोध समझ नहीं पाया।"
+    "message": "Nexload अनुरोध समझ नहीं पाया।"
   },
   "popup_internal": {
-    "message": "Vela यह नहीं कर सका। कारण उसके लॉग में है।"
+    "message": "Nexload यह नहीं कर सका। कारण उसके लॉग में है।"
   },
   "popup_closedPage": {
     "message": "ब्राउज़र एक्सटेंशन को यह पेज पढ़ने नहीं देता।"
@@ -72,7 +72,7 @@
     "message": "इस पेज से लिंक चुनें…"
   },
   "popup_open": {
-    "message": "Vela खोलें"
+    "message": "Nexload खोलें"
   },
   "picker_title": {
     "message": "डाउनलोड के लिए लिंक चुनें"

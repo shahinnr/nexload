@@ -4,8 +4,8 @@
 use std::io;
 use std::path::Path;
 
-use vela_engine::APP_NAME;
-use vela_ipc::HIDDEN;
+use nexload_engine::APP_NAME;
+use nexload_ipc::HIDDEN;
 
 use crate::error::{UiError, UiResult};
 use crate::native;
@@ -71,10 +71,10 @@ mod tests {
     #[test]
     fn finds_the_program_in_a_command() {
         assert_eq!(
-            program("\"C:\\My Programs\\vela.exe\" --hidden"),
-            Some(Path::new("C:\\My Programs\\vela.exe"))
+            program("\"C:\\My Programs\\nexload.exe\" --hidden"),
+            Some(Path::new("C:\\My Programs\\nexload.exe"))
         );
-        assert_eq!(program("vela.exe --hidden"), None);
+        assert_eq!(program("nexload.exe --hidden"), None);
         assert!(program(&command().unwrap()).unwrap().is_file());
     }
 }

@@ -4,9 +4,9 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use nexload_engine::{AddDownload, Engine, EngineConfig, Event, ProxySetting, State};
+use nexload_testserver::{FileSpec, TestServer, first_mismatch};
 use tokio::sync::broadcast::error::RecvError;
-use vela_engine::{AddDownload, Engine, EngineConfig, Event, ProxySetting, State};
-use vela_testserver::{FileSpec, TestServer, first_mismatch};
 
 const MB: u64 = 1_000_000;
 
@@ -121,7 +121,7 @@ async fn measure(
     let url = server.add("/bench.bin", spec.clone());
 
     // A new folder and database each time, so that nothing is remembered.
-    let directory = directory.join(format!("vela-bench-{}", unique_id()));
+    let directory = directory.join(format!("nexload-bench-{}", unique_id()));
     let mut config = EngineConfig::new(directory.join("bench.db"));
     config.proxy = ProxySetting::Direct;
     let engine = Engine::open(config).await?;

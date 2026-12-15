@@ -5,6 +5,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
+use nexload_engine::APP_NAME;
 use serde::{Deserialize, Serialize};
 use tauri::utils::config::WindowEffectsConfig;
 use tauri::webview::PageLoadEvent;
@@ -13,7 +14,6 @@ use tauri::{
     AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder, WindowEvent,
 };
-use vela_engine::APP_NAME;
 
 use crate::backend::Backend;
 use crate::native::{self, ButtonPlace, MaximizeButton};

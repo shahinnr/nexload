@@ -11,19 +11,19 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::future::BoxFuture;
-use tempfile::TempDir;
-use tokio::net::TcpSocket;
-use tokio::sync::broadcast::Receiver;
-use tokio::time::{sleep, timeout};
-use vela_engine::platform::{
+use nexload_engine::platform::{
     Date, DateTime, InterfaceKind, NativePlatform, NetworkInterface, Platform,
 };
-use vela_engine::{
+use nexload_engine::{
     AddDownload, Addresses, DataCap, DnsSetting, Download, DownloadId, Engine, EngineConfig,
     ErrorKind, Event, MeteredRule, NetworkSettings, ProxySetting, Resolve, RetryPolicy, State,
     SystemProxy, parse_metalink,
 };
-use vela_testserver::{FileSpec, TestServer, first_mismatch};
+use nexload_testserver::{FileSpec, TestServer, first_mismatch};
+use tempfile::TempDir;
+use tokio::net::TcpSocket;
+use tokio::sync::broadcast::Receiver;
+use tokio::time::{sleep, timeout};
 
 const MB: u64 = 1 << 20;
 
@@ -120,7 +120,7 @@ impl Platform for FakePlatform {
 struct FixedResolver(Vec<IpAddr>);
 
 impl Resolve for FixedResolver {
-    fn resolve<'a>(&'a self, _: &'a str) -> BoxFuture<'a, vela_engine::Result<Addresses>> {
+    fn resolve<'a>(&'a self, _: &'a str) -> BoxFuture<'a, nexload_engine::Result<Addresses>> {
         let addresses = self.0.clone();
         Box::pin(async move {
             Ok(Addresses {
@@ -328,7 +328,7 @@ async fn a_metalink_gives_mirrors_and_a_checksum() {
     );
     let mut file = parse_metalink(&xml).unwrap().remove(0);
     let bench = Bench::new().await;
-    let request = |file: &vela_engine::MetalinkFile| AddDownload {
+    let request = |file: &nexload_engine::MetalinkFile| AddDownload {
         file_name: Some(file.name.clone()),
         mirrors: file.urls[1..].to_vec(),
         checksum: file.checksum.clone(),
@@ -354,7 +354,7 @@ async fn a_metalink_gives_mirrors_and_a_checksum() {
     assert_eq!(bench.run(id).await.state, State::Completed);
 }
 
-fn sha256_of_sevens(len: usize) -> vela_engine::Checksum {
+fn sha256_of_sevens(len: usize) -> nexload_engine::Checksum {
     use sha2::Digest;
     let digest = sha2::Sha256::digest(vec![7; len]);
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
@@ -666,7 +666,7 @@ async fn the_route_changes_while_the_engine_runs() {
     assert_complete(&bench.run(id).await, &spec);
 
     let dead = format!("http://127.0.0.9:{}", server.address().port());
-    let dead = ProxySetting::Manual(vela_engine::Proxy::parse(&dead).unwrap());
+    let dead = ProxySetting::Manual(nexload_engine::Proxy::parse(&dead).unwrap());
     engine.set_route(dead, DnsSetting::System).unwrap();
     let error = engine.probe(&url, &[]).await.unwrap_err();
     assert_eq!(error.kind, ErrorKind::Proxy);

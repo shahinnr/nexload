@@ -7,9 +7,9 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use nexload_engine::APP_NAME;
+use nexload_ipc::{Browser, CHROMIUM_EXTENSIONS, FIREFOX_EXTENSIONS, HOST_NAME};
 use serde_json::json;
-use vela_engine::APP_NAME;
-use vela_ipc::{Browser, CHROMIUM_EXTENSIONS, FIREFOX_EXTENSIONS, HOST_NAME};
 
 use crate::native;
 
@@ -18,7 +18,7 @@ pub const ADD: &str = "--register-browsers";
 pub const REMOVE: &str = "--unregister-browsers";
 
 /// Next to our own program.
-const HOST: &str = "vela-native-host.exe";
+const HOST: &str = "nexload-native-host.exe";
 
 const BROWSERS: [Browser; 3] = [Browser::Chrome, Browser::Edge, Browser::Firefox];
 

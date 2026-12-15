@@ -387,7 +387,7 @@ impl ButtonState {
 impl MaximizeButton {
     /// Must be called on the thread that owns `parent`.
     pub fn create(parent: isize, report: impl Fn(Pointer) + 'static) -> io::Result<Self> {
-        let class = wide("VelaMaximizeButton");
+        let class = wide("NexloadMaximizeButton");
         let state = Box::new(ButtonState {
             report: Box::new(report),
             last: Pointer::Away,
@@ -517,7 +517,7 @@ mod tests {
     #[test]
     #[ignore = "leaves a file in the user's recycle bin"]
     fn recycling_removes_the_file() {
-        let file = std::env::temp_dir().join(format!("vela-recycle-{}.txt", std::process::id()));
+        let file = std::env::temp_dir().join(format!("nexload-recycle-{}.txt", std::process::id()));
         std::fs::write(&file, "test").unwrap();
         recycle(&file).unwrap();
         assert!(!file.exists());
