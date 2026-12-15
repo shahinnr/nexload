@@ -4922,6 +4922,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
  "tauri-winrt-notification",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-appender",
@@ -4929,6 +4930,7 @@ dependencies = [
  "url",
  "vela-engine",
  "vela-ipc",
+ "vela-media",
  "vela-native-host",
  "windows-sys 0.101.0",
 ]
@@ -4990,6 +4992,22 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "vela-media"
+version = "0.1.0"
+dependencies = [
+ "quick-xml 0.42.0",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "url",
+ "vela-engine",
+ "vela-testserver",
  "windows-sys 0.101.0",
 ]
 

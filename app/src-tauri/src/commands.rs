@@ -82,6 +82,8 @@ pub struct FileView {
     content_type: Option<String>,
     /// The archive's files can be listed and downloaded one by one.
     archive: bool,
+    /// No file to keep, but there may be videos in it.
+    page: bool,
 }
 
 #[tauri::command]
@@ -104,7 +106,13 @@ pub async fn probe(
     };
     let name = name.unwrap_or(file.file_name);
     let zip = name.to_ascii_lowercase().ends_with(".zip");
+    let content_type = file.content_type.as_deref().unwrap_or_default();
+    let page = ["text/html", "application/xhtml", "mpegurl", "dash+xml"];
+    let page = page
+        .iter()
+        .any(|t| content_type.to_ascii_lowercase().contains(t));
     Ok(FileView {
+        page,
         archive: zip && file.resumable,
         url,
         name,
@@ -178,7 +186,7 @@ impl Place {
     }
 
     /// The path that a file of this name will probably get.
-    fn file(&self, settings: &Settings, suggested: &str) -> UiResult<PathBuf> {
+    pub fn file(&self, settings: &Settings, suggested: &str) -> UiResult<PathBuf> {
         let name = self.file_name.as_deref().filter(|n| !n.trim().is_empty());
         let name = filename::sanitize(name.unwrap_or(suggested));
         let (mut folder, sort) = self.folder(settings)?;

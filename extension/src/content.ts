@@ -1,8 +1,10 @@
 // Runs in every page, so it does as little as possible: it tells the background script when
-// a link is clicked while the key is held that leaves a download to the browser.
+// a link is clicked while the key is held that leaves a download to the browser, and it
+// shows a button on videos.
 
 import { api, isFirefox } from './browser'
 import type { BypassKey, Status } from './messages'
+import { watchVideos } from './video'
 
 let key: BypassKey = 'alt'
 const follow = (status: unknown) => {
@@ -34,3 +36,5 @@ if (isFirefox) {
     link.click()
   })
 }
+
+watchVideos()

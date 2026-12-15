@@ -7,6 +7,7 @@ import type {
   AddRequest,
   Batch,
   Browser,
+  Component,
   Countdown,
   Day,
   Details,
@@ -14,7 +15,10 @@ import type {
   Failure,
   FileInfo,
   Handoff,
+  InstallProgress,
   Interface,
+  Media,
+  MediaRequest,
   Place,
   Queue,
   QueueSettings,
@@ -22,6 +26,7 @@ import type {
   Snapshot,
   Statistics,
   Update,
+  Wish,
   ZipEntry,
 } from './types'
 
@@ -87,6 +92,10 @@ export const api = {
   cancelCountdown: () => call<void>('cancel_countdown'),
   statistics: (since: Day) => call<Statistics>('statistics', { since }),
   openFile: (id: number) => call<void>('open_file', { id }),
+  /** Opens the part of a file that is there already. */
+  play: (id: number) => call<void>('play', { id }),
+  /** Opens the page in the browser that a download came from. */
+  openPage: (id: number) => call<void>('open_page', { id }),
   openFolder: (id: number) => call<void>('open_folder', { id }),
   openLogs: () => call<void>('open_logs'),
   details: (id: number) => call<Details>('details', { id }),
@@ -108,6 +117,17 @@ export const api = {
   nextHandoff: () => call<Handoff | null>('next_handoff'),
   /** The window stays for the next handoff if there is one. */
   closeQuickAdd: (handoff: number | null) => call<void>('close_quick_add', { handoff }),
+  /** Opens the window for videos. */
+  lookForMedia: (url: string) => call<void>('look_for_media', { url }),
+  nextMedia: () => call<Wish | null>('next_media'),
+  inspectMedia: (id: number) => call<Media>('inspect_media', { id }),
+  downloadMedia: (request: MediaRequest) => call<number>('download_media', { request }),
+  closeMedia: () => call<void>('close_media'),
+  components: () => call<Component[]>('components_state'),
+  checkComponents: () => call<void>('check_components'),
+  /** Updates one, or installs all that are missing. */
+  installComponents: (update: Component['id'] | null) =>
+    call<void>('install_components', { update }),
   browsers: () => call<Browser[]>('browsers'),
   openExtension: (browser: Browser['id']) => call<void>('open_extension', { browser }),
   /** Opens the page of a download, and gives it the next fitting link from the browser. */
@@ -123,6 +143,9 @@ export const events = {
   queues: (handler: (queues: Queue[]) => void) => backend.on('queues', handler),
   countdown: (handler: (countdown: Countdown | null) => void) => backend.on('countdown', handler),
   browsers: (handler: (browsers: Browser[]) => void) => backend.on('browsers', handler),
+  components: (handler: (components: Component[]) => void) => backend.on('components', handler),
+  installing: (handler: (progress: InstallProgress) => void) =>
+    backend.on('installing', handler),
   reopened: (handler: () => void) => backend.on('reopened', handler),
   maximizeButton: (handler: (pointer: 'over' | 'down' | 'away') => void) =>
     backend.on('maximize-button', handler),

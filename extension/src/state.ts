@@ -11,9 +11,17 @@ export interface State {
   paused: boolean
   /** Why the program could not be reached the last time. */
   problem: Reason | null
+  /** For the button on videos: pages cannot read our files with the texts. */
+  labels: Labels | null
 }
 
-const defaults: State = { status: null, paused: false, problem: null }
+export interface Labels {
+  language: 'en' | 'fa'
+  download: string
+  hide: string
+}
+
+const defaults: State = { status: null, paused: false, problem: null, labels: null }
 
 export async function state(): Promise<State> {
   return (await api.storage.local.get({ ...defaults })) as unknown as State

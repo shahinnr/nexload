@@ -6,16 +6,22 @@ import { api, isFirefox } from './browser'
 import { setBypass } from './bypass'
 import { refreshIcon } from './icon'
 import { watchDownloads } from './intercept'
+import { offerPlaying, playingFrom, watchMedia } from './media'
 import { createMenus, watchMenus } from './menus'
 import { watchRequests } from './requests'
-import { onChange } from './state'
+import { onChange, remember } from './state'
+import { currentLanguage, texts } from './text'
 
 watchRequests()
 watchDownloads()
+watchMedia()
 watchMenus()
 
 api.runtime.onMessage.addListener((message, sender) => {
-  if (message === 'bypass' && sender.id === api.runtime.id) void setBypass()
+  if (sender.id !== api.runtime.id) return
+  if (message === 'bypass') return void setBypass()
+  const playing = playingFrom(message)
+  if (playing) void offerPlaying(playing, sender)
 })
 
 let language: string | undefined
@@ -23,14 +29,21 @@ onChange((change) => {
   if ('paused' in change) void refreshIcon()
   if (change.status && change.status.language !== language) {
     language = change.status.language
-    void createMenus()
+    void translate()
   }
 })
+
+async function translate() {
+  const t = await texts()
+  const language = await currentLanguage()
+  await remember({ labels: { language, download: t('video.download'), hide: t('video.hide') } })
+  await createMenus()
+}
 
 /** Lets the program know that we are here, if it is running, and learns its settings. */
 async function greet() {
   await refreshIcon()
-  await createMenus()
+  await translate()
   const extension = api.runtime.getManifest().version
   await withApp((app) => app.ask({ ask: 'hello', extension }, false)).catch((error) =>
     console.info('The program is not there now.', error),

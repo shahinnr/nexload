@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, Weak};
@@ -10,17 +11,19 @@ use tokio_util::sync::CancellationToken;
 
 use crate::coordinator::LiveSettings;
 use crate::dns::{CachedResolver, DnsSetting, HttpsResolver, Resolve, SystemResolver};
+use crate::fetch::{Document, Fetcher, Piece};
 use crate::http::{HttpClient, Route, Validators, parse_headers, parse_url};
 use crate::job::{Job, Outcome};
 use crate::limits::{ConnectionBudget, SpeedLimiter};
 use crate::network::Network;
 use crate::platform::{Date, Platform};
-use crate::proxy::ProxySetting;
+use crate::proxy::{Proxy, ProxySetting};
 use crate::queue::{MAIN_QUEUE, Queue, QueueId, QueueSettings, minutes};
 use crate::smart::SmartLimiter;
 use crate::source::Source;
 use crate::stats::{Collector, DayMeter, DayStatistics, Statistics};
 use crate::store::{NewDownload, Store};
+use crate::task::{Runner, work_folder};
 use crate::zip::{self, Located, Part, ZipEntry};
 use crate::{
     APP_NAME, Checksum, Download, DownloadId, Error, ErrorKind, Event, InterfaceStatus,
@@ -66,6 +69,8 @@ pub struct EngineConfig {
     pub user_agent: String,
     /// Certificates to trust in addition to those of the operating system.
     pub extra_roots: Vec<CertificateDer<'static>>,
+    /// Carries out downloads that have a [plan](AddDownload::plan).
+    pub runner: Option<Arc<dyn Runner>>,
 }
 
 impl EngineConfig {
@@ -94,6 +99,7 @@ impl EngineConfig {
             dns: DnsSetting::default(),
             user_agent: format!("{APP_NAME}/{}", env!("CARGO_PKG_VERSION")),
             extra_roots: Vec::new(),
+            runner: None,
         }
     }
 }
@@ -128,6 +134,8 @@ pub struct AddDownload {
     pub sort: bool,
     /// Whatever the front end wants to remember about this download.
     pub extra: Option<String>,
+    /// How to make the file, for the [`Runner`]. `url` then only shows where it is from.
+    pub plan: Option<String>,
 }
 
 /// Where files of certain types go.
@@ -289,6 +297,90 @@ impl Engine {
         })
     }
 
+    /// Reads a small file from the network.
+    pub async fn read(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        limit: usize,
+    ) -> Result<Document> {
+        self.fetcher(url, headers)?.read(url, limit).await
+    }
+
+    /// Fetches a file outside of the list, for the program itself. `folder` is for the
+    /// pieces and must be empty or left over from the last try.
+    pub async fn fetch_file(
+        &self,
+        url: &str,
+        folder: &Path,
+        mut observe: impl FnMut(u64, Option<u64>) + Send,
+    ) -> Result<PathBuf> {
+        let disk = |e: std::io::Error| Error::disk("cannot save the file", &e);
+        std::fs::create_dir_all(folder).map_err(disk)?;
+        let fetcher = self.fetcher(url, &[])?;
+        let file = fetcher.probe(url).await?;
+        let whole = folder.join("whole");
+        let ranges = match file.total {
+            Some(total) if file.resumable => split(total),
+            _ => vec![None],
+        };
+        let pieces: Vec<Piece> = ranges
+            .into_iter()
+            .enumerate()
+            .map(|(number, range)| Piece {
+                url: file.url.clone(),
+                range,
+                path: folder.join(number.to_string()),
+            })
+            .collect();
+        fetcher
+            .pieces(&pieces, None, |progress| {
+                observe(progress.downloaded, file.total);
+            })
+            .await?;
+        let target = whole.clone();
+        let join = move || -> std::io::Result<()> {
+            let mut output = std::fs::File::create(&target)?;
+            for piece in &pieces {
+                std::io::copy(&mut std::fs::File::open(&piece.path)?, &mut output)?;
+                std::fs::remove_file(&piece.path)?;
+            }
+            Ok(())
+        };
+        tokio::task::spawn_blocking(join)
+            .await
+            .map_err(|e| Error::new(ErrorKind::InvalidState, e.to_string()))?
+            .map_err(disk)?;
+        Ok(whole)
+    }
+
+    /// The proxy that the settings ask for, for other programs.
+    pub async fn proxy(&self, url: &str) -> Result<Option<Proxy>> {
+        self.inner.http.proxy_for(&parse_url(url)?).await
+    }
+
+    /// The address other programs must send from, if the settings do not leave that to the
+    /// system. Fails if no network may be used at all.
+    pub fn source_address(&self) -> Result<Option<IpAddr>> {
+        let first = self.inner.network.selection()?.first();
+        Ok(first.and_then(|i| i.address()))
+    }
+
+    fn fetcher(&self, url: &str, headers: &[(String, String)]) -> Result<Fetcher> {
+        let inner = &self.inner;
+        Ok(Fetcher {
+            http: inner.http.clone(),
+            network: inner.network.clone(),
+            config: inner.config.clone(),
+            budget: inner.budget.clone(),
+            limiters: vec![inner.speed_limit.clone(), inner.smart_limit.clone()],
+            stats: inner.stats.clone(),
+            headers: parse_headers(headers)?,
+            credentials_for: parse_url(url)?,
+            trouble: Arc::new(|_| {}),
+        })
+    }
+
     /// For requests outside of a download: obeys the rules for network interfaces.
     fn route(&self) -> Result<Route> {
         Ok(Route {
@@ -424,6 +516,7 @@ impl Engine {
                 overwrite: request.overwrite,
                 sort: request.sort,
                 extra: request.extra,
+                plan: request.plan,
                 validators: part
                     .as_ref()
                     .map(|(_, source)| source.validators.clone())
@@ -522,7 +615,8 @@ impl Engine {
         }
         let mut headers = record.headers;
         headers.extend(inner.secrets(id).await?);
-        let headers = parse_headers(&headers)?;
+        let given_headers = headers;
+        let headers = parse_headers(&given_headers)?;
         inner.change_state(id, State::Active, None).await?;
 
         let (settings, live) = watch::channel(LiveSettings {
@@ -546,6 +640,7 @@ impl Engine {
             network: inner.network.clone(),
             config: inner.config.clone(),
             events: inner.events.clone(),
+            given_headers,
             headers,
             cancel: handle.cancel,
             settings: live,
@@ -690,6 +785,12 @@ impl Engine {
         let inner = &self.inner;
         let url = parse_url(url)?;
         let all = parse_headers(&headers)?;
+        if inner.store.get(id).await?.plan.is_some() {
+            return Err(Error::new(
+                ErrorKind::InvalidState,
+                "a stream has no single link that could be replaced",
+            ));
+        }
         // Ask before stopping anything, as this can take a while.
         let remote = inner.http.probe(&url, &all, &self.route()?).await?.file;
 
@@ -1234,7 +1335,27 @@ impl Inner {
     }
 }
 
+/// Divides a file into ranges for [`Fetcher::pieces`].
+pub fn split(total: u64) -> Vec<Option<(u64, u64)>> {
+    const SIZE: u64 = 4 << 20;
+    if total <= SIZE {
+        return vec![None];
+    }
+    let starts = (0..total).step_by(SIZE as usize);
+    starts
+        .map(|start| Some((start, (start + SIZE).min(total))))
+        .collect()
+}
+
 fn delete_partial_file(record: &Download) -> Result<()> {
+    if record.plan.is_some() && record.state != State::Completed {
+        match std::fs::remove_dir_all(work_folder(record)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(Error::disk("cannot delete the pieces", &e));
+            }
+            _ => {}
+        }
+    }
     let Some(path) = record.temp_path() else {
         return Ok(());
     };

@@ -19,6 +19,7 @@ use crate::native::{self, ButtonPlace, MaximizeButton};
 
 pub const MAIN: &str = "main";
 pub const QUICK: &str = "quick";
+pub const MEDIA: &str = "media";
 
 /// Name under which size and position are saved.
 const PLACE: &str = "main_window";
@@ -140,6 +141,36 @@ fn open_quick_add(app: &AppHandle, take_focus: bool) {
                 }
             }),
             Err(error) => tracing::error!(%error, "cannot open the small window"),
+        }
+    });
+}
+
+/// Opens the window for choosing the quality of a video, or shows it the next one.
+pub fn show_media(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MEDIA) {
+        focus(&window);
+        if let Err(error) = window.emit_to(MEDIA, "reopened", ()) {
+            tracing::warn!(%error, "cannot refresh the window for videos");
+        }
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let result = builder(&app, MEDIA, true)
+            .inner_size(520.0, 600.0)
+            .min_inner_size(400.0, 380.0)
+            .center()
+            .build();
+        match result {
+            Ok(window) => window.on_window_event({
+                let app = app.clone();
+                move |event| {
+                    if matches!(event, WindowEvent::Destroyed) {
+                        app.state::<Backend>().wishes.clear();
+                    }
+                }
+            }),
+            Err(error) => tracing::error!(%error, "cannot open the window for videos"),
         }
     });
 }

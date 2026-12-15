@@ -14,7 +14,7 @@ until the milestone status table says so.
 | 3 | Desktop app | Done (2026-12-14), except what `TESTING.md` lists under "The desktop app" |
 | 4 | Management | Done (2026-12-14), except what `TESTING.md` lists under "Management" |
 | 5 | Browser integration | Done (2026-12-15), except what `TESTING.md` lists under "Browsers" |
-| 6 | Media | Not started |
+| 6 | Media | Done (2026-12-15), except what `TESTING.md` lists under "Videos" |
 | 7 | Phone companion | Not started |
 | 8 | Polish and release | Not started |
 
@@ -68,6 +68,7 @@ Crates are created in the milestone that needs them, not as empty placeholders.
 | `retry` | Error classification, exponential backoff with jitter |
 | `filename` | `Content-Disposition`, URL and MIME naming; Windows sanitization |
 | `platform` | Trait plus `windows.rs`: file allocation, free space, adapters |
+| `task`, `fetch` | Downloads that consist of many pieces: the part that the engine knows, for whoever plans them |
 | `engine`, `events` | Public `Engine` handle and event stream |
 | `proxy` | User and system proxy settings |
 
@@ -207,6 +208,19 @@ Not in M5: the extension is not in the browsers' stores. Until then it has to be
 hand, and Firefox forgets it when it is closed. Publishing it belongs to M8. The IDs that the
 stores assign have to be added to `crates/ipc`, and Firefox's store asks for
 `data_collection_permissions` in the manifest.
+
+## Milestone 6 in steps
+
+1. Engine: downloads that follow a plan, made of many files, with the same limits, routes and
+   queues as all others.
+2. `crates/media`: HLS and DASH playlists, joining with ffmpeg, yt-dlp for the sites it knows.
+3. Component manager: install, verify and update yt-dlp, ffmpeg and Deno.
+4. App: the window for choosing a quality, a settings page, playing while downloading.
+5. Extension: noticing media, the button on videos, the list in the popup.
+6. Tests with the real programs, in real browsers, and with playlists of real sites.
+
+Not in M6: whole playlists and channels, live broadcasts, and copy-protected videos. The last
+will never be supported.
 
 ## Later milestones
 

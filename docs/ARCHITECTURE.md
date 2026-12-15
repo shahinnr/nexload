@@ -306,6 +306,56 @@ answer (`onDeterminingFilename`), so the user sees nothing until we have decided
 reports that a download began. A very small file is complete before we have answered, and then
 stays there.
 
+### Videos
+
+```
+button on a video --> extension --> native host --> media.rs --> window with qualities
+                                                       |                  |
+                          yt-dlp, or playlists <-- vela_media::inspect    | the user picks one
+                                                                          v
+                     ffmpeg <-- vela_media::MediaRunner <-- engine <-- a download with a plan
+```
+
+- **Plans.** A video is often hundreds of pieces, or picture and sound apart. Such a download has
+  a *plan*: text that the engine saves but does not understand. `EngineConfig::runner` carries it
+  out with a `Task`, which fetches pieces in parallel and reports progress. Everything else is
+  as usual: queues, speed limits, interfaces, retries, pausing. Pieces are in a hidden folder
+  `.vela-<id>` next to the file, until they have become one file.
+- **Plans are recipes, not lists.** They name a playlist and a quality, not the pieces. Addresses
+  of pieces expire, so the playlist is read again after a pause. Complete pieces are kept.
+- **Who is asked first.** For sites that yt-dlp knows, yt-dlp. For all others, the playlists and
+  files that the browser has loaded, and yt-dlp after that. Advertisements have playlists too,
+  so the one that is as long as the video in the page is preferred.
+- **yt-dlp** gets our Deno, ffmpeg, proxy and speed limit by arguments and ignores its own
+  configuration files. Its output is read tolerantly: unknown fields are ignored and missing
+  ones have a default. It downloads by itself, since many sites need its tricks for that too.
+- **Cookies** go to yt-dlp only if the site does not work without them, and only those of the
+  page's address. They are in a temporary file while yt-dlp runs. The window that shows the
+  qualities never sees them, and they are forgotten when it closes.
+- **Child processes** belong to a job object that ends with our program, so none is left behind.
+- **Copy protection** (DRM) is recognised and refused with a message. Playlists encrypted with
+  plain AES-128, whose key any player gets, are not DRM and work.
+
+**Components.** The programs are not in the installer. When the user agrees, `components.rs`
+downloads them with our own engine from the releases of their projects on GitHub (for ffmpeg, the
+builds that ffmpeg.org links to), compares the SHA-256 with the one that GitHub states, unpacks
+them in our separate process and runs each once. Only then does it replace the old version. New
+versions are looked for once a day, and after a failure that an update may cure.
+
+**In the browser.** `media.ts` watches answers for playlists by type and name, and for files that
+a player has asked for. Single pieces are ignored. The list is per tab, in `storage.session`, and
+starts anew with each page. The button (`video.ts`) is one element in a closed shadow tree. It is
+in the top layer, so that it also appears over a full-screen player. It avoids corners where the
+player has buttons of its own, ignores clicks made by scripts, and styles itself without style
+sheets, which many pages forbid.
+
+### Playing an unfinished file
+
+An unfinished file has an ending that no player knows. *Play* gives it a second name in a hidden
+folder next to it: a hard link, which needs no space. Windows lets us rename the file at the end
+even while a player has it open. Second names are deleted when the download ends, or at the next
+start if a player still had the file.
+
 ### Categories
 
 Categories are settings, not a table: a name, file types and a folder. The page uses them to
@@ -376,6 +426,16 @@ versions the program does not start.
 - "Playable" is an estimate: 2 percent of the file, plus the last 1 percent for MP4. An MP4
   index larger than that is not noticed.
 - Archives in several volumes are not unpacked.
+- A video cannot get a new link when its address expires. Its page has to be opened and the
+  download started again.
+- Videos made of pieces, and those that yt-dlp downloads, cannot be played before they are
+  complete.
+- From playlists we take only the default language of the sound, and DASH with several periods
+  only works where yt-dlp supports it.
+- Players that log in with a header of their own (`Authorization`) are not supported, and cookies
+  are sent only to the server of the playlist.
+- YouTube sometimes asks a network to prove that it is not a robot. We do not work around this.
+  Being signed in, in the browser, usually helps.
 - A schedule needs the running program; it does not wake the computer.
 - Binding to a second real adapter was not verified on hardware, see
   [`TESTING.md`](TESTING.md).

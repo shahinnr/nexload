@@ -17,7 +17,8 @@ export function amount(item: Item): string {
   if (item.total === null) {
     return item.downloaded ? size(item.downloaded) : t('status.unknownSize')
   }
-  return t('status.of', { done: size(item.downloaded), total: size(item.total) })
+  const key = item.info.planned ? 'status.ofAbout' : 'status.of'
+  return t(key, { done: size(item.downloaded), total: size(item.total) })
 }
 
 /** What is going on, in a few words. */

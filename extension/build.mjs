@@ -32,7 +32,7 @@ const common = {
     'nativeMessaging', // talking to the program
     'scripting', // finding the links of a page
     'storage', // the latest settings from the program
-    'webRequest', // the headers of a request that becomes a download
+    'webRequest', // the headers of a request that becomes a download, and videos in pages
   ],
   host_permissions: ['<all_urls>'],
   content_scripts: [

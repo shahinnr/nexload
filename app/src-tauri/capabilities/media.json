@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "media",
+  "description": "The window for choosing the quality of a video",
+  "windows": [
+    "media"
+  ],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "allow-close-media",
+    "allow-components-state",
+    "allow-download-media",
+    "allow-inspect-media",
+    "allow-install-components",
+    "allow-next-media",
+    "allow-pick-folder",
+    "allow-snapshot"
+  ]
+}

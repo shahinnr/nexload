@@ -9,6 +9,7 @@ mod dns;
 mod engine;
 mod error;
 mod events;
+mod fetch;
 pub mod filename;
 mod http;
 mod job;
@@ -25,15 +26,17 @@ mod smart;
 mod source;
 mod stats;
 mod store;
+mod task;
 mod worker;
 mod writer;
 mod zip;
 
 pub use checksum::Checksum;
 pub use dns::{Addresses, DNS_PROVIDERS, DnsSetting, Resolve};
-pub use engine::{AddDownload, Engine, EngineConfig, FileInfo, FolderRule, MAX_CONNECTIONS};
+pub use engine::{AddDownload, Engine, EngineConfig, FileInfo, FolderRule, MAX_CONNECTIONS, split};
 pub use error::{Error, ErrorKind, Result};
 pub use events::{Event, InterfaceShare, Progress};
+pub use fetch::{Document, Piece, PiecesProgress};
 pub use metalink::{MetalinkFile, parse_metalink};
 pub use network::{DataCap, InterfaceStatus, MeteredRule, NetworkSettings, Usage};
 pub use proxy::{Proxy, ProxyKind, ProxySetting, SystemProxy};
@@ -42,6 +45,7 @@ pub use retry::RetryPolicy;
 pub use segment::SegmentProgress;
 pub use stats::{DayStatistics, Statistics};
 pub use store::{Download, DownloadId, State};
+pub use task::{Runner, RunnerFuture, Task, TaskProgress};
 pub use zip::{Compression, ZipEntry};
 
 /// The product name. Everything that shows or derives from it uses this constant.

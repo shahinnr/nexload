@@ -277,6 +277,27 @@ mod tests {
     }
 
     #[test]
+    fn renames_files_that_a_player_has_open() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let name = |name: &str| dir.path().join(name);
+        fs::write(name("a.mp4.vela"), "film").unwrap();
+        fs::hard_link(name("a.mp4.vela"), name("second.mp4")).unwrap();
+        // Many programs let others read and write, but not delete.
+        let player = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(name("second.mp4"))
+            .unwrap();
+        WindowsPlatform
+            .rename_new(&name("a.mp4.vela"), &name("a.mp4"))
+            .unwrap();
+        drop(player);
+        fs::remove_file(name("second.mp4")).unwrap();
+        assert_eq!(fs::read(name("a.mp4")).unwrap(), b"film");
+    }
+
+    #[test]
     fn internet_mark_survives_a_rename() {
         let dir = tempfile::tempdir().unwrap();
         let (a, b) = (dir.path().join("a.exe"), dir.path().join("b.exe"));

@@ -42,6 +42,10 @@
 
   const close = () => void store.run(() => api.closeQuickAdd(handoff?.id ?? null))
 
+  async function look() {
+    if (await store.run(() => api.lookForMedia(form.url))) close()
+  }
+
   async function submit(start = true) {
     if (!form.duplicate && (await form.submit(start))) close()
   }
@@ -87,6 +91,15 @@
           <span class="text-bad">{store.explain(form.failure)}</span>
           {store.advise(form.failure)}
         </span>
+      {:else if form.file?.page}
+        <span class="min-w-0 flex-1 truncate">{t('add.page')}</span>
+        <button
+          type="button"
+          class="shrink-0 rounded font-medium text-accent hover:underline"
+          onclick={look}
+        >
+          {t('add.page.look')}
+        </button>
       {:else if form.file}
         <span dir="auto" class="truncate text-text">{form.file.name}</span>
         <span class="shrink-0 tabular-nums">

@@ -3,10 +3,11 @@
 import { AppError, withApp } from './app'
 import { api } from './browser'
 import type { Ask, Reason } from './messages'
+import { mediaOf, offerFrom, type Found } from './media'
 import { pickFrom } from './menus'
-import { hostOf, isExcluded } from './rules'
+import { hostOf, isExcluded, nameOf } from './rules'
 import { remember, state } from './state'
-import { preparePage, type Texts } from './text'
+import { currentLanguage, preparePage, type Texts } from './text'
 
 const get = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const everywhere = { origins: ['<all_urls>'] }
@@ -36,13 +37,14 @@ async function show() {
     get('host').textContent = host
   }
   get('pick').hidden = !host
+  get('media').hidden = !host || !status
   get('access').hidden = await api.permissions.contains(everywhere)
 }
 
-/** Asks the program something and shows how it went. */
-async function tell(ask: Ask, wake: boolean): Promise<boolean> {
+/** Does something with the program and shows how it went. */
+async function attempt(work: () => Promise<unknown>): Promise<boolean> {
   try {
-    await withApp((app) => app.ask(ask, wake))
+    await work()
     problem = null
   } catch (error) {
     problem = error instanceof AppError ? error.reason : 'internal'
@@ -50,6 +52,43 @@ async function tell(ask: Ask, wake: boolean): Promise<boolean> {
   await show()
   return !problem
 }
+
+const tell = (ask: Ask, wake: boolean) => attempt(() => withApp((app) => app.ask(ask, wake)))
+
+/** Playlists first: they have all the qualities. */
+async function showMedia() {
+  if (tab?.id === undefined) return
+  const { found } = await mediaOf(tab.id)
+  const language = await currentLanguage()
+  const megabytes = new Intl.NumberFormat(language, {
+    style: 'unit',
+    unit: 'megabyte',
+    maximumFractionDigits: 1,
+  })
+  const row = (file: Found) => {
+    const name = document.createElement('bdi')
+    name.textContent = nameOf(file.url) || hostOf(file.url)
+    const about = document.createElement('small')
+    const size = file.size === null ? '' : ` · ${megabytes.format(file.size / 1024 / 1024)}`
+    about.textContent = t(`media.${file.kind}`) + size
+    const button = document.createElement('button')
+    button.title = file.url
+    button.append(name, about)
+    button.addEventListener('click', () => void offer(file))
+    const item = document.createElement('li')
+    item.append(button)
+    return item
+  }
+  const streams = found.filter(({ kind }) => kind === 'stream')
+  const files = found.filter(({ kind }) => kind !== 'stream')
+  get('found').replaceChildren(...[...streams, ...files].map(row))
+  get('found').hidden = !found.length
+}
+
+async function offer(file: Found | null) {
+  if (await attempt(() => offerFrom(tab!, file))) close()
+}
+get('video').addEventListener('click', () => void offer(null))
 
 get<HTMLInputElement>('catch').addEventListener('change', async (event) => {
   await remember({ paused: !(event.currentTarget as HTMLInputElement).checked })
@@ -83,6 +122,7 @@ async function start() {
   ;[tab] = await api.tabs.query({ active: true, currentWindow: true })
   host = hostOf(tab?.url)
   await show()
+  await showMedia()
   document.body.hidden = false
   await tell({ ask: 'hello', extension: api.runtime.getManifest().version }, false)
 }

@@ -1,6 +1,7 @@
 import './app.css'
 import { mount } from 'svelte'
 import App from './App.svelte'
+import MediaPicker from './MediaPicker.svelte'
 import QuickAdd from './QuickAdd.svelte'
 import { asFailure, inApp, label } from './lib/api'
 import { store } from './lib/store.svelte'
@@ -32,7 +33,7 @@ try {
   $effect.root(() => {
     $effect(applyTheme)
   })
-  mount(label === 'quick' ? QuickAdd : App, { target })
+  mount({ quick: QuickAdd, media: MediaPicker }[label] ?? App, { target })
 } catch (error) {
   // Without a snapshot there is not even a language, so this is the one untranslated text.
   console.error(error)

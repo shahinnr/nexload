@@ -150,6 +150,8 @@ pub struct BrowserSettings {
     /// Sites to leave alone, including their subdomains.
     pub excluded: Vec<String>,
     pub bypass_key: BypassKey,
+    /// Show a button next to videos in web pages.
+    pub video_button: bool,
 }
 
 impl Default for BrowserSettings {
@@ -162,6 +164,7 @@ impl Default for BrowserSettings {
             min_size: 0,
             excluded: Vec::new(),
             bypass_key: BypassKey::default(),
+            video_button: true,
         }
     }
 }

@@ -166,6 +166,40 @@ input[role='switch']:disabled {
 :dir(rtl) .switch small {
   text-align: right;
 }
+#media button {
+  width: 100%;
+}
+#found {
+  max-height: 168px;
+  margin: 6px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+#found button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+  font-weight: 400;
+  text-align: start;
+}
+#found button:hover {
+  background: var(--hover);
+}
+#found bdi {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#found small {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
 .popup footer {
   display: grid;
   gap: 8px;

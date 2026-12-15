@@ -106,7 +106,7 @@
             void store.run(() => api.pause([item.id]))
           }}
         />
-      {:else if item.info.error?.kind === 'link_expired'}
+      {:else if item.info.error?.kind === 'link_expired' && !item.info.planned}
         <IconButton
           tabindex={-1}
           icon={Link}

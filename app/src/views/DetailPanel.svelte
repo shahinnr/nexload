@@ -102,7 +102,11 @@
 
     {#if info.error}
       <FailureNote failure={info.error} mild={info.state === 'paused'}>
-        {#if info.error.kind === 'link_expired'}
+        {#if info.planned && ['link_expired', 'media_unavailable', 'login_needed'].includes(info.error.kind)}
+          <Button onclick={() => store.run(() => api.openPage(info.id))}>
+            {t('refresh.open')}
+          </Button>
+        {:else if info.error.kind === 'link_expired'}
           <Button onclick={() => (store.panel = { name: 'refresh', id: info.id })}>
             {t('action.refresh')}
           </Button>
@@ -112,6 +116,11 @@
           </Button>
         {:else}
           <Button onclick={() => store.run(() => api.start([info.id]))}>{t('action.retry')}</Button>
+        {/if}
+        {#if info.error.kind.startsWith('component_')}
+          <Button onclick={() => (store.panel = { name: 'settings', page: 'media' })}>
+            {t('action.settings')}
+          </Button>
         {/if}
         {#if ['data_cap_reached', 'metered_connection', 'proxy'].includes(info.error.kind)}
           <Button onclick={() => (store.panel = { name: 'settings', page: 'network' })}>
@@ -154,7 +163,12 @@
             {complete}
           />
           {#if details.playable && !complete && ['video', 'music'].includes(item.category)}
-            <p class="mt-2 text-sm text-good">{t('detail.playable')}</p>
+            <div class="mt-2.5 flex items-center justify-between gap-3">
+              <p class="text-sm text-good">{t('detail.playable')}</p>
+              <Button onclick={() => store.run(() => api.play(info.id))}>
+                <Play size={15} aria-hidden />{t('action.play')}
+              </Button>
+            </div>
           {/if}
         </section>
       {/if}
@@ -189,17 +203,19 @@
               {/snippet}
             </Field>
           {/if}
-          <Field label={t('detail.connections')} inline>
-            {#snippet children(id)}
-              <Select
-                {id}
-                class="w-32"
-                value={String(info.connections ?? 0)}
-                options={connectionOptions}
-                onchange={(n) => store.run(() => api.setConnections(info.id, Number(n) || null))}
-              />
-            {/snippet}
-          </Field>
+          {#if !info.planned}
+            <Field label={t('detail.connections')} inline>
+              {#snippet children(id)}
+                <Select
+                  {id}
+                  class="w-32"
+                  value={String(info.connections ?? 0)}
+                  options={connectionOptions}
+                  onchange={(n) => store.run(() => api.setConnections(info.id, Number(n) || null))}
+                />
+              {/snippet}
+            </Field>
+          {/if}
           <Field label="{t('detail.limit')} ({t('unit.megabytesPerSecond')})" inline>
             {#snippet children(id)}
               <span class="w-32 shrink-0">
@@ -220,11 +236,13 @@
               </span>
             {/snippet}
           </Field>
-          <Switch
-            label={t('add.sequential')}
-            checked={info.sequential}
-            onchange={(on) => store.run(() => api.setSequential(info.id, on))}
-          />
+          {#if !info.planned}
+            <Switch
+              label={t('add.sequential')}
+              checked={info.sequential}
+              onchange={(on) => store.run(() => api.setSequential(info.id, on))}
+            />
+          {/if}
         </section>
       {/if}
 
@@ -251,7 +269,7 @@
               />
               <Button onclick={saveMirror}>{t('action.apply')}</Button>
             </div>
-          {:else if !complete}
+          {:else if !complete && !info.planned}
             <button
               type="button"
               class="mt-1 flex items-center gap-1 rounded text-accent hover:underline"

@@ -37,6 +37,8 @@ pub const MOST_LINKS: usize = 1000;
 const LONGEST_URL: usize = 64 << 10;
 const LONGEST_HEADER: usize = 64 << 10;
 const LONGEST_NAME: usize = 1000;
+/// Most files in one [`MediaPage`].
+const MOST_MEDIA: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -75,6 +77,8 @@ pub enum Ask {
         links: Vec<Link>,
         queue: Option<i64>,
     },
+    /// The user wants a video from a page and will choose its quality in the app.
+    Media { media: MediaPage },
     /// Adds a site to those that the extension leaves alone, or removes it.
     ExcludeSite { site: String, excluded: bool },
     /// Shows the main window.
@@ -110,6 +114,41 @@ pub struct Address {
     pub url: String,
     pub cookies: Option<String>,
     pub authorization: Option<String>,
+}
+
+/// A page with videos or sound.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaPage {
+    /// Missing if the user has chosen one of the files.
+    pub page: Option<Address>,
+    pub title: Option<String>,
+    pub user_agent: Option<String>,
+    /// As in the header `Accept-Language`.
+    pub languages: Option<String>,
+    /// How long the video is that the user means.
+    pub seconds: Option<f64>,
+    /// What the browser has loaded for the page, the most likely one first.
+    pub found: Vec<MediaFile>,
+}
+
+/// A file or a playlist.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaFile {
+    #[serde(flatten)]
+    pub address: Address,
+    pub referrer: Option<String>,
+    /// As in the header of that name, if the browser sent it.
+    pub origin: Option<String>,
+    /// Lines of the picture in the browser.
+    pub height: Option<u32>,
+}
+
+impl std::fmt::Debug for MediaPage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "MediaPage({} files)", self.found.len())
+    }
 }
 
 // Written by hand, so that no log ever contains a cookie.
@@ -193,6 +232,8 @@ pub struct Rules {
     /// Host names, each including its subdomains.
     pub excluded: Vec<String>,
     pub bypass_key: BypassKey,
+    /// Show a button next to videos.
+    pub video_button: bool,
     /// Groups of file types, for choosing among many links.
     pub categories: Vec<Category>,
 }
@@ -267,6 +308,7 @@ impl Ask {
                 }
                 links.iter().try_for_each(Link::check)
             }
+            Self::Media { media } => media.check(),
             Self::ExcludeSite { site, .. } => match is_host(site) {
                 true => Ok(()),
                 false => Err("not the name of a site"),
@@ -302,12 +344,38 @@ impl Link {
         }
         let secrets = self.addresses.iter();
         let secrets = secrets.flat_map(|a| [&a.cookies, &a.authorization]);
-        for header in secrets.chain([&self.user_agent]).flatten() {
-            if header.len() > LONGEST_HEADER || header.contains(char::is_control) {
-                return Err("a header is not valid");
-            }
+        check_headers(secrets.chain([&self.user_agent]).flatten())
+    }
+}
+
+impl MediaPage {
+    fn check(&self) -> Result<(), &'static str> {
+        if self.page.is_none() && self.found.is_empty() || self.found.len() > MOST_MEDIA {
+            return Err("wrong number of files");
         }
-        Ok(())
+        let bad_title = |t: &String| t.len() > LONGEST_NAME || t.contains(char::is_control);
+        if self.title.as_ref().is_some_and(bad_title) {
+            return Err("the title is not valid");
+        }
+        let files = self.found.iter();
+        let links = files.clone().flat_map(|f| [&f.referrer, &f.origin]);
+        let addresses = || files.clone().map(|f| &f.address).chain(&self.page);
+        if !addresses()
+            .map(|a| &a.url)
+            .chain(links.flatten())
+            .all(|url| is_web_address(url))
+        {
+            return Err("not a web address");
+        }
+        let secrets = addresses().flat_map(|a| [&a.cookies, &a.authorization]);
+        check_headers(secrets.chain([&self.user_agent, &self.languages]).flatten())
+    }
+}
+
+fn check_headers<'a>(mut headers: impl Iterator<Item = &'a String>) -> Result<(), &'static str> {
+    match headers.any(|h| h.len() > LONGEST_HEADER || h.contains(char::is_control)) {
+        true => Err("a header is not valid"),
+        false => Ok(()),
     }
 }
 
@@ -369,6 +437,8 @@ mod tests {
             r#"{"version":1,"browser":"edge","ask":"open"}"#,
             r#"{"version":1,"browser":"edge","ask":"expecting","file":{"name":"a","size":null}}"#,
             r#"{"version":1,"browser":"edge","ask":"excludeSite","site":"a.b","excluded":true}"#,
+            r#"{"version":1,"browser":"edge","ask":"media","media":{"page":{"url":"https://a/"},
+                "title":"فیلم","seconds":1.5,"found":[{"url":"https://b/c.m3u8","height":720}]}}"#,
         ] {
             assert_eq!(problem(good), None, "{good}");
         }
@@ -400,6 +470,15 @@ mod tests {
             ),
         ] {
             assert_eq!(problem(json), Some(reason), "{json}");
+        }
+        for media in [
+            r#"{"found":[]}"#,
+            r#"{"found":[{"url":"blob:https://a/1"}]}"#,
+            r#"{"found":[{"url":"https://a/1","referrer":"file:///C:/x"}]}"#,
+            r#"{"page":{"url":"https://a/","cookies":"a\r\nHost: b"},"found":[]}"#,
+        ] {
+            let json = format!(r#"{{"version":1,"browser":"edge","ask":"media","media":{media}}}"#);
+            assert_eq!(problem(&json), Some(Invalid), "{media}");
         }
         for link in [
             r#"{"addresses":[]}"#,

@@ -47,6 +47,27 @@
   "popup_site": {
     "message": "On this site"
   },
+  "popup_video": {
+    "message": "Download video from this page…"
+  },
+  "popup_found": {
+    "message": "Found on this page"
+  },
+  "media_stream": {
+    "message": "Stream"
+  },
+  "media_video": {
+    "message": "Video"
+  },
+  "media_audio": {
+    "message": "Sound"
+  },
+  "video_download": {
+    "message": "Download"
+  },
+  "video_hide": {
+    "message": "Hide on this page"
+  },
   "popup_pick": {
     "message": "Choose links on this page…"
   },

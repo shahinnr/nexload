@@ -46,6 +46,9 @@ pub struct DownloadView {
     pub connections: Option<u32>,
     pub speed_limit: Option<u64>,
     pub sequential: bool,
+    /// Put together from many pieces. Such a download has no link that could be renewed,
+    /// and its size is an estimate.
+    pub planned: bool,
     pub queue: QueueId,
     /// Downloads with smaller numbers start first.
     pub position: i64,
@@ -88,6 +91,8 @@ pub enum Activity {
     /// Nothing arrives at the moment, and at least one connection is trying again.
     Retrying,
     Verifying,
+    /// The parts of a video are there and become one file.
+    Joining,
     /// The download is complete, but something is still being done with the file.
     Scanning,
     Extracting,
@@ -350,6 +355,7 @@ impl Hub {
             connections: download.connections,
             speed_limit: download.speed_limit,
             sequential: download.sequential,
+            planned: download.plan.is_some(),
             queue: download.queue,
             position: download.position,
             category: extra.category,
@@ -517,6 +523,10 @@ impl Memory {
             Event::QueuesChanged => self.queues_changed = true,
             Event::QueueFinished { queue, when_done } => {
                 self.finished_queues.push((queue, when_done));
+            }
+            Event::Assembling { id } => {
+                self.set_activity(id, Activity::Joining);
+                self.log(id, "joining", None, None);
             }
             Event::Verifying { id } => {
                 self.set_activity(id, Activity::Verifying);

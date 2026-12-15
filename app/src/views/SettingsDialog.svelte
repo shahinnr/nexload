@@ -3,6 +3,7 @@
   import CalendarClock from '@lucide/svelte/icons/calendar-clock'
   import FolderCog from '@lucide/svelte/icons/folder-cog'
   import Gauge from '@lucide/svelte/icons/gauge'
+  import Clapperboard from '@lucide/svelte/icons/clapperboard'
   import Globe from '@lucide/svelte/icons/globe'
   import MousePointerClick from '@lucide/svelte/icons/mouse-pointer-click'
   import Palette from '@lucide/svelte/icons/palette'
@@ -22,6 +23,7 @@
   import FileSettings from './FileSettings.svelte'
   import FolderField from './FolderField.svelte'
   import HotkeyField from './HotkeyField.svelte'
+  import MediaSettings from './MediaSettings.svelte'
   import NetworkSettings from './NetworkSettings.svelte'
   import QueueSettings from './QueueSettings.svelte'
 
@@ -33,6 +35,7 @@
     ['queues', CalendarClock],
     ['files', FolderCog],
     ['browser', MousePointerClick],
+    ['media', Clapperboard],
     ['connections', Cable],
     ['network', Globe],
     ['speed', Gauge],
@@ -182,6 +185,8 @@
           <FileSettings />
         {:else if page === 'browser'}
           <BrowserSettings />
+        {:else if page === 'media'}
+          <MediaSettings />
         {:else if page === 'connections'}
           <Switch
             label={t('settings.automatic')}

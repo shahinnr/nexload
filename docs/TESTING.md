@@ -75,6 +75,25 @@ once, excluded sites, pausing, and starting the program. These are left:
 - Choose *Refresh link* for a download, and start it again on the page that opens.
 - Update the program while a browser is open. The installer must be able to replace the host.
 
+## Videos
+
+`cargo test` skips the tests that need the real programs, unless `VELA_TOOLS` names a folder
+with `yt-dlp.exe`, `ffmpeg.exe`, `ffprobe.exe` and `deno.exe` somewhere in it:
+
+```powershell
+$env:VELA_TOOLS = "$env:LOCALAPPDATA\Vela\components"; cargo test -p vela-media
+```
+
+The button was tried in Chrome, Edge and Firefox on pages of our own: players with overlays and
+buttons, shadow trees, frames, full screen, strict content security policies and windows that
+cover the video. On real sites, only the list of qualities was tried. These are left:
+
+- Download a video from YouTube and from a site that you use, in 1080p with subtitles and as MP3.
+- The same for a video that needs your login, with the button of the extension.
+- Press *Play* in the details of a large MP4 while it is downloading, and leave the player open
+  until the download is complete.
+- Look at the button on the sites that you use. It must not cover anything that you need there.
+
 ## Management
 
 These affect the whole computer, so no test does them:

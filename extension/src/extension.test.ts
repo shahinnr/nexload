@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { expect, test, vi } from 'vitest'
+import type { Found } from './media'
 import type { Rules } from './messages'
 
 // Modules ask for the browser's functions as soon as they are loaded.
@@ -12,6 +13,7 @@ const { extension, hostOf, nameOf, referrerFor, wants } = await import('./rules'
 const { Requests } = await import('./requests')
 const { unique } = await import('./collect')
 const { translate } = await import('./text')
+const media = await import('./media')
 const { categoryOf } = await import('./picker')
 
 const rules: Rules = {
@@ -20,6 +22,7 @@ const rules: Rules = {
   minSize: 1000,
   excluded: ['example.com'],
   bypassKey: 'alt',
+  videoButton: true,
   categories: [{ id: 'video', name: null, types: ['mp4'] }],
 }
 const file = { name: 'a.ZIP', size: 5000, hosts: ['a.org'] }
@@ -76,6 +79,59 @@ test('requests are forgotten', () => {
   for (let i = 0; i < 200; i++) requests.add(`https://b/${i}`, seen(200_000))
   expect(requests.get('https://b/99')).toBeUndefined()
   expect(requests.get('https://b/199')).toBeDefined()
+})
+
+test('only playlists and files of players are media', () => {
+  const { kindOf } = media
+  expect(kindOf('https://a.b/x?y=1', 'application/vnd.apple.mpegurl', false)).toBe('stream')
+  expect(kindOf('https://a.b/x/master.M3U8?y', 'text/plain', false)).toBe('stream')
+  expect(kindOf('https://a.b/x', 'application/dash+xml; charset=utf-8', false)).toBe('stream')
+  expect(kindOf('https://a.b/x.mp4', 'video/mp4', false)).toBeNull()
+  expect(kindOf('https://a.b/x', 'video/mp4', true)).toBe('video')
+  expect(kindOf('https://a.b/x.webm', 'application/octet-stream', true)).toBe('video')
+  expect(kindOf('https://a.b/x', 'audio/mpeg', true)).toBe('audio')
+  expect(kindOf('https://a.b/7.ts', 'video/mp2t', true)).toBeNull()
+})
+
+test('media belong to a page', () => {
+  const file = (url: string, at: number, more: Partial<Found> = {}): Found => ({
+    url,
+    kind: 'stream',
+    referrer: null,
+    origin: null,
+    size: null,
+    frame: 0,
+    at,
+    ...more,
+  })
+  const tab = { page: 'https://a.b/1', found: [file('old', 0), file('new', 9000)] }
+  expect(media.withFound(tab, file('old', 1))).toBeNull()
+  expect(media.withFound(tab, file('third', 1))?.found).toHaveLength(3)
+  expect(media.movedTo(tab, 'https://a.b/1#part', 10_000)).toBeNull()
+  const moved = media.movedTo(tab, 'https://a.b/2#x', 10_000)
+  expect(moved).toEqual({ page: 'https://a.b/2', found: [tab.found[1]] })
+
+  const all = [
+    file('mp4', 1, { kind: 'video' }),
+    file('second', 3),
+    file('first', 2),
+    file('elsewhere', 0, { frame: 5 }),
+    file('playing', 4, { kind: 'video', frame: 5 }),
+  ]
+  const names = media.sorted(all, 0, 'playing').map(({ url }) => url)
+  expect(names).toEqual(['playing', 'first', 'second', 'mp4', 'elsewhere'])
+})
+
+test('what pages say about videos is checked', () => {
+  const { playingFrom, clean } = media
+  expect(playingFrom('bypass')).toBeNull()
+  expect(playingFrom({ video: { url: 'blob:https://a.b/1', seconds: NaN, height: 719.6 } })).toEqual(
+    { url: null, seconds: null, height: 720 },
+  )
+  expect(playingFrom({ video: { url: 'https://a.b/1', seconds: 5 } })?.url).toBe('https://a.b/1')
+  expect(clean(' a\r\nb ')).toBe('a b')
+  expect(clean('')).toBeNull()
+  expect(Buffer.byteLength(clean('😀'.repeat(999))!)).toBeLessThan(1000)
 })
 
 test('every link appears once, with a text', () => {

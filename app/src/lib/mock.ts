@@ -1,15 +1,17 @@
 // A made-up program for working on the design in a normal browser: `pnpm dev`, then open
-// http://localhost:1420. Add ?fa, ?dark, ?empty, ?many, ?quick, ?handoff (with ?quick) or
-// ?countdown. Not part of the build.
+// http://localhost:1420. Add ?fa, ?dark, ?empty, ?many, ?quick, ?handoff (with ?quick),
+// ?media (also =missing or =failed) or ?countdown. Not part of the build.
 
 import type { Backend } from './api'
 import type {
   Batch,
   Category,
+  Component,
   Day,
   Details,
   Download,
   Handoff,
+  MediaChoice,
   Outcome,
   Queue,
   QueueSettings,
@@ -74,6 +76,7 @@ let settings: Settings = {
     minSize: 0,
     excluded: ['drive.example.com'],
     bypassKey: 'alt',
+    videoButton: true,
   },
 }
 let handoffs: Handoff[] = options.has('handoff')
@@ -85,6 +88,37 @@ let handoffs: Handoff[] = options.has('handoff')
       more: 2 - i,
     }))
   : []
+
+const kind = options.get('media')
+let components: Component[] = [
+  { id: 'ytdlp', name: 'yt-dlp', version: '2026.11.02', update: '2026.12.12' },
+  { id: 'ffmpeg', name: 'ffmpeg', version: '9.1', update: null },
+  { id: 'deno', name: 'deno', version: 'v2.9.9', update: null },
+]
+if (kind === 'missing') components = components.map((c) => ({ ...c, version: null, update: null }))
+const video = (height: number, fps: number, size: number): MediaChoice => ({
+  kind: 'video',
+  height,
+  fps,
+  bitrate: null,
+  codec: height > 1080 ? 'AV1' : 'H.264',
+  extension: 'mp4',
+  size: size * MB,
+  estimated: height < 360,
+  subtitles: true,
+  name: null,
+})
+const sound = (extension: string, codec: string | null): MediaChoice => ({
+  ...video(0, 0, 9.8),
+  kind: 'audio',
+  height: null,
+  fps: null,
+  bitrate: 129_500,
+  codec,
+  extension,
+  subtitles: false,
+  estimated: extension === 'mp3',
+})
 
 const everyDay = { start: null, stop: null, days: 127 }
 let queues: Queue[] = [
@@ -121,6 +155,7 @@ function download(name: string, state: State, total: number | null, done: number
     connections: null,
     speedLimit: null,
     sequential: false,
+    planned: false,
     queue: 1,
     position: id,
     category: null,
@@ -265,6 +300,7 @@ type Args = {
   batch: Batch
   since: Day
   handoff: number | null
+  update: Component['id'] | null
 }
 
 function change(ids: number[], values: (d: Download) => Partial<Download>) {
@@ -278,6 +314,20 @@ const add = (url: string, state: State) => {
   downloads.push(d)
   emit('update', { ...empty, changed: [{ ...d }] })
   return d.id
+}
+
+async function install(update: Component['id'] | null) {
+  const wanted = components.filter((c) => (update ? c.id === update : !c.version))
+  for (const [step, { id }] of wanted.entries()) {
+    for (let i = 0; i <= 10; i++) {
+      const [downloaded, total] = [i * 3 * MB, 30 * MB]
+      emit('installing', { component: id, step, steps: wanted.length, downloaded, total })
+      await new Promise((done) => setTimeout(done, 80))
+    }
+    const version = '2026.12.12'
+    components = components.map((c) => (c.id === id ? { ...c, version, update: null } : c))
+  }
+  emit('components', components)
 }
 
 const commands: Record<string, (args: Args) => unknown> = {
@@ -303,7 +353,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     if (url.includes('bad')) throw { kind: 'browser_only', message: 'connection refused' }
     const name = decodeURIComponent(url.split('/').pop() || 'file.bin')
     const archive = name.endsWith('.zip')
-    return { url, name, total: 734 * MB, resumable: !url.includes('once'), contentType: null, archive }
+    return { url, name, total: 734 * MB, resumable: !url.includes('once'), contentType: null, archive, page: name.startsWith('watch') }
   },
   zip_entries: () =>
     Array.from({ length: 300 }, (_, i) => ({
@@ -416,6 +466,40 @@ const commands: Record<string, (args: Args) => unknown> = {
     handoffs = handoffs.filter(({ id }) => id !== handoff)
     emit('reopened', null)
   },
+  next_media: () => ({
+    id: 1,
+    title: 'Big Buck Bunny',
+    url: 'https://www.video.example/watch?v=1',
+  }),
+  inspect_media: async () => {
+    await new Promise((done) => setTimeout(done, 700))
+    if (components.some((c) => !c.version)) throw { kind: 'component_missing', message: 'missing' }
+    if (kind === 'failed' && components[0]!.update) {
+      throw { kind: 'component_failed', message: 'yt-dlp: ERROR: Unable to extract data' }
+    }
+    return {
+      title: options.has('fa') ? 'خرگوش بزرگ، فیلم کوتاه' : 'Big Buck Bunny – Short Film',
+      seconds: 635,
+      choices: [
+        video(2160, 60, 1240),
+        video(1440, 60, 610),
+        video(1080, 60, 214),
+        video(720, 60, 118),
+        video(480, 30, 54),
+        video(240, 30, 14),
+        sound('m4a', 'AAC'),
+        sound('mp3', null),
+      ],
+      subtitles: [
+        { language: 'en', name: 'English', automatic: false },
+        { language: 'fa', name: 'Persian', automatic: false },
+        { language: 'de-orig', name: null, automatic: true },
+      ],
+    }
+  },
+  download_media: () => 1,
+  components_state: () => components,
+  install_components: ({ update }) => install(update),
   browsers: () => [
     { id: 'chrome', extension: '0.1.0', at: now - 60 },
     { id: 'edge' },
@@ -434,7 +518,7 @@ const commands: Record<string, (args: Args) => unknown> = {
 }
 
 export const mock: Backend = {
-  label: options.has('quick') ? 'quick' : 'main',
+  label: options.has('quick') ? 'quick' : options.has('media') ? 'media' : 'main',
   call: async (command, args) => structuredClone(await commands[command]?.(args as Args)),
   on: async (event, handler) => {
     handlers.set(event, [...(handlers.get(event) ?? []), handler])

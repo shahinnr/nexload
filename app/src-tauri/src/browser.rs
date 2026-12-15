@@ -26,7 +26,7 @@ use crate::error::{UiError, UiResult};
 use crate::handoff::{self, Handoff, is_same_name};
 use crate::settings::{BrowserSettings, CaughtFiles, Settings};
 use crate::text::Language;
-use crate::{notify, register, windows};
+use crate::{media, notify, register, windows};
 
 /// Name under which the last contact with each browser is saved.
 const CONTACTS: &str = "browsers";
@@ -188,6 +188,7 @@ async fn answer(app: &AppHandle, backend: &Backend, request: Request) -> UiResul
             }
             backend.change_settings(app, settings).await?;
         }
+        Ask::Media { media } => media::offer(app, media),
         Ask::Open => windows::show_main(app),
     }
     Ok(Answer::Done)
@@ -232,6 +233,7 @@ fn rules(settings: &Settings) -> Rules {
         min_size,
         ref excluded,
         bypass_key,
+        video_button,
         ..
     } = settings.browser;
     let categories = settings.categories.iter();
@@ -250,6 +252,7 @@ fn rules(settings: &Settings) -> Rules {
         min_size,
         excluded: excluded.clone(),
         bypass_key,
+        video_button,
         categories: categories
             .map(|c| vela_ipc::Category {
                 id: c.id.clone(),

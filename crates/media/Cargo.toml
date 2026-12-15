@@ -1,0 +1,25 @@
+[package]
+name = "vela-media"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+quick-xml = "0.42.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["process", "io-util", "time", "sync", "macros", "rt"] }
+tracing = "0.1.44"
+url = "2.5.9"
+vela-engine = { version = "0.1.0", path = "../engine" }
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1.54.2", features = ["rt-multi-thread"] }
+vela-testserver = { path = "../../testserver" }

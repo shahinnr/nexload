@@ -2,17 +2,19 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_opener::OpenerExt;
 use vela_engine::{DownloadId, Engine, State};
+use vela_media::Components;
 
 use crate::browser::Browsers;
 use crate::error::{UiError, UiResult};
 use crate::handoff::Handoffs;
 use crate::hub::Hub;
+use crate::media::Wishes;
 use crate::power::Power;
 use crate::settings::Settings;
 use crate::{after, clipboard, native, tray, windows};
@@ -31,12 +33,20 @@ pub struct Backend {
     pub power: Power,
     pub browsers: Browsers,
     pub handoffs: Handoffs,
+    pub components: Arc<Components>,
+    pub wishes: Wishes,
     /// Present while copied links are watched for.
     clipboard: Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
 impl Backend {
-    pub fn new(engine: Engine, hub: Hub, data_dir: PathBuf, settings: Settings) -> Self {
+    pub fn new(
+        engine: Engine,
+        hub: Hub,
+        components: Arc<Components>,
+        data_dir: PathBuf,
+        settings: Settings,
+    ) -> Self {
         Self {
             engine,
             hub,
@@ -47,6 +57,8 @@ impl Backend {
             power: Power::default(),
             browsers: Browsers::default(),
             handoffs: Handoffs::default(),
+            components,
+            wishes: Wishes::default(),
             clipboard: Mutex::default(),
         }
     }

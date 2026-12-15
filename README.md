@@ -1,8 +1,8 @@
 # Vela
 
 A download manager for Windows. Work in progress: the download engine, the desktop app with
-queues and schedules, a browser extension and a command line tool exist; videos and the phone
-are still to come. See [`SPEC.md`](SPEC.md) for the goal,
+queues and schedules, a browser extension, videos and a command line tool exist; the phone is
+still to come. See [`SPEC.md`](SPEC.md) for the goal,
 [`docs/PLAN.md`](docs/PLAN.md) for progress and
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for how it works.
 
@@ -42,7 +42,21 @@ trying things out without touching your own list.
 
 To work on the design without the Rust part, run `pnpm dev` and open
 <http://localhost:1420>. It shows made-up downloads; add `?fa`, `?dark`, `?many`, `?empty`,
-`?quick`, `?quick&handoff` or `?countdown` to the address.
+`?quick`, `?quick&handoff`, `?media`, `?media=missing`, `?media=failed` or `?countdown` to the
+address.
+
+## Videos
+
+Move the mouse over a video in the browser and click *Download*, or choose one in the popup of the
+extension. Without the extension, add the address of the page as a link and choose *Look for
+videos*. Vela then lists the qualities, sound only, and subtitles.
+
+The first time, Vela asks to download three free programs (about 100 MB): yt-dlp, ffmpeg and Deno.
+Their versions and updates are in the settings under *Video*. If a site stops working, an update
+of yt-dlp usually helps.
+
+Copy-protected videos and live broadcasts cannot be downloaded. Some sites, and at times YouTube,
+only work if you are signed in there in your browser; use the button of the extension then.
 
 ## The browser extension
 

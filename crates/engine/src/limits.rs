@@ -119,6 +119,10 @@ impl SpeedLimiter {
         }
     }
 
+    pub fn rate(&self) -> Option<u64> {
+        lock(&self.state).rate
+    }
+
     /// Whether the limit recently slowed anyone down.
     pub fn is_binding(&self, now: Instant) -> bool {
         let state = lock(&self.state);

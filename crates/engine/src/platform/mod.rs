@@ -42,6 +42,11 @@ impl NetworkInterface {
         }
     }
 
+    /// One of its addresses, to tie connections to it.
+    pub(crate) fn address(&self) -> Option<IpAddr> {
+        self.ipv4.map(IpAddr::V4).or(self.ipv6.map(IpAddr::V6))
+    }
+
     /// Whether `address` can be reached through this adapter at all.
     pub(crate) fn speaks(&self, address: &IpAddr) -> bool {
         match address {

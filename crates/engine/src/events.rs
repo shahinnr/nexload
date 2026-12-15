@@ -54,6 +54,10 @@ pub enum Event {
     Verifying {
         id: DownloadId,
     },
+    /// All pieces have arrived and are being made into one file.
+    Assembling {
+        id: DownloadId,
+    },
     /// A queue was added, changed, removed, started or stopped.
     QueuesChanged,
     /// The last download of a queue ended, and none is waiting. Not sent when downloads

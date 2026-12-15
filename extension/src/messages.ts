@@ -24,6 +24,28 @@ export interface Link extends FileHint {
   userAgent: string | null
 }
 
+/** A page with videos or sound. */
+export interface MediaPage {
+  /** `null` if the user has chosen one of the files. */
+  page: Address | null
+  title: string | null
+  userAgent: string | null
+  /** As in the header `Accept-Language`. */
+  languages: string | null
+  /** How long the video is that the user means. */
+  seconds: number | null
+  /** The most likely one first. */
+  found: MediaFile[]
+}
+
+/** A file or a playlist. */
+export interface MediaFile extends Address {
+  referrer: string | null
+  origin: string | null
+  /** Lines of the picture. */
+  height: number | null
+}
+
 export type Ask =
   | { ask: 'hello'; extension: string }
   | { ask: 'expecting'; file: FileHint }
@@ -32,6 +54,8 @@ export type Ask =
   /** We have begun this, and go on unless the answer is "done". */
   | { ask: 'takeOver'; link: Link }
   | { ask: 'batch'; links: Link[]; queue: number | null }
+  /** The user wants a video and will choose its quality in the program. */
+  | { ask: 'media'; media: MediaPage }
   | { ask: 'excludeSite'; site: string; excluded: boolean }
   | { ask: 'open' }
 
@@ -51,6 +75,8 @@ export interface Rules {
   minSize: number
   excluded: string[]
   bypassKey: BypassKey
+  /** Show a button on videos. */
+  videoButton: boolean
   categories: Category[]
 }
 

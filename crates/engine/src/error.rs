@@ -42,6 +42,20 @@ pub enum ErrorKind {
     ChecksumMismatch,
     /// Not a ZIP archive we can read, or a file in it that we cannot unpack.
     InvalidArchive,
+    /// The content is locked by copy protection, which we do not touch.
+    DrmProtected,
+    /// A broadcast that has not ended, so there is no complete file yet.
+    LiveStream,
+    /// A video or stream that we cannot read.
+    MediaUnsupported,
+    /// The site does not have the video any more, or not for this user or country.
+    MediaUnavailable,
+    /// The site shows the video only to users that are logged in.
+    LoginNeeded,
+    /// A program that is needed for videos is not installed.
+    ComponentMissing,
+    /// A program that is needed for videos failed.
+    ComponentFailed,
 }
 
 impl ErrorKind {
@@ -68,6 +82,13 @@ impl ErrorKind {
             Self::MeteredConnection => "metered_connection",
             Self::ChecksumMismatch => "checksum_mismatch",
             Self::InvalidArchive => "invalid_archive",
+            Self::DrmProtected => "drm_protected",
+            Self::LiveStream => "live_stream",
+            Self::MediaUnsupported => "media_unsupported",
+            Self::MediaUnavailable => "media_unavailable",
+            Self::LoginNeeded => "login_needed",
+            Self::ComponentMissing => "component_missing",
+            Self::ComponentFailed => "component_failed",
         }
     }
 
@@ -190,6 +211,13 @@ mod tests {
             ErrorKind::MeteredConnection,
             ErrorKind::ChecksumMismatch,
             ErrorKind::InvalidArchive,
+            ErrorKind::DrmProtected,
+            ErrorKind::LiveStream,
+            ErrorKind::MediaUnsupported,
+            ErrorKind::MediaUnavailable,
+            ErrorKind::LoginNeeded,
+            ErrorKind::ComponentMissing,
+            ErrorKind::ComponentFailed,
         ] {
             assert_eq!(ErrorKind::parse(kind.as_str()), Some(kind));
         }

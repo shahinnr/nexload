@@ -13,6 +13,7 @@
   import DuplicateQuestion from './DuplicateQuestion.svelte'
   import FailureNote from './FailureNote.svelte'
   import FolderField from './FolderField.svelte'
+  import PageNote from './PageNote.svelte'
   import { categoryIcon } from './icons'
   import QueueSelect from './QueueSelect.svelte'
 
@@ -67,6 +68,8 @@
       </p>
     {:else if form.failure}
       <FailureNote failure={form.failure} />
+    {:else if form.file?.page}
+      <PageNote url={form.url} onopened={onclose} />
     {:else if form.file}
       {@const Icon = categoryIcon(form.category || form.fitting)}
       <div role="status" class="flex items-center gap-3 rounded-xl bg-hover p-3">

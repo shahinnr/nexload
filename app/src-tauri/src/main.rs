@@ -12,8 +12,10 @@ mod handoff;
 mod hub;
 mod links;
 mod manage;
+mod media;
 mod native;
 mod notify;
+mod play;
 mod power;
 mod register;
 mod settings;
@@ -30,6 +32,7 @@ use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use vela_engine::{APP_NAME, DownloadId, Engine, EngineConfig, QueueId, State, WhenDone};
 use vela_ipc::{DATA_DIR, HIDDEN};
+use vela_media::MediaRunner;
 
 use crate::backend::Backend;
 use crate::hub::{DownloadView, Hub, Update};
@@ -174,6 +177,16 @@ fn run(data_dir: PathBuf, separate: bool, hidden: bool) -> Result<(), Failure> {
             commands::start_now,
             commands::watch,
             commands::zip_entries,
+            media::check_components,
+            media::close_media,
+            media::components_state,
+            media::download_media,
+            media::inspect_media,
+            media::install_components,
+            media::look_for_media,
+            media::next_media,
+            media::open_page,
+            play::play,
             manage::add_batch,
             manage::add_queue,
             manage::cancel_countdown,
@@ -201,17 +214,22 @@ fn run(data_dir: PathBuf, separate: bool, hidden: bool) -> Result<(), Failure> {
 }
 
 async fn set_up(app: &AppHandle, data_dir: PathBuf) -> Result<(), Failure> {
-    let engine = Engine::open(EngineConfig::new(data_dir.join("downloads.db"))).await?;
+    let components = media::components(&data_dir);
+    let mut config = EngineConfig::new(data_dir.join("downloads.db"));
+    config.runner = Some(Arc::new(MediaRunner::new(components.clone())));
+    let engine = Engine::open(config).await?;
     let downloads = app.path().download_dir()?;
     let settings = Settings::load(&engine, &downloads).await;
     if let Err(error) = settings.apply(&engine) {
         tracing::error!(%error, "the saved settings do not work");
     }
     let hub = Hub::start(engine.clone(), Arc::new(Reporter(app.clone())));
-    app.manage(Backend::new(engine, hub, data_dir, settings));
+    app.manage(Backend::new(engine, hub, components, data_dir, settings));
     let backend = app.state::<Backend>();
     backend.run_queues().await?;
     backend.watch_clipboard(app);
+    play::tidy(&backend).await;
+    tauri::async_runtime::spawn(media::keep_current(app.clone()));
     if let Err(error) = after::resume(app).await {
         tracing::error!(%error, "cannot go on with finished downloads");
     }
@@ -232,6 +250,9 @@ struct Reporter(AppHandle);
 
 impl hub::Listener for Reporter {
     fn update(&self, update: &Update) {
+        for &id in &update.removed {
+            play::ended(&self.0, id);
+        }
         if self.0.get_webview_window(windows::MAIN).is_none() {
             return;
         }
@@ -290,6 +311,7 @@ impl hub::Listener for Reporter {
     }
 
     fn finished(&self, download: &DownloadView) {
+        play::ended(&self.0, download.id);
         if download.state == State::Completed {
             after::begin(&self.0, download.id);
         }

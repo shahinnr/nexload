@@ -47,6 +47,27 @@
   "popup_site": {
     "message": "در این سایت"
   },
+  "popup_video": {
+    "message": "دانلود ویدیوی این صفحه…"
+  },
+  "popup_found": {
+    "message": "پیداشده در این صفحه"
+  },
+  "media_stream": {
+    "message": "پخش آنلاین"
+  },
+  "media_video": {
+    "message": "ویدیو"
+  },
+  "media_audio": {
+    "message": "صدا"
+  },
+  "video_download": {
+    "message": "دانلود"
+  },
+  "video_hide": {
+    "message": "پنهان کردن در این صفحه"
+  },
   "popup_pick": {
     "message": "انتخاب از لینک‌های این صفحه…"
   },

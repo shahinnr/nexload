@@ -30,12 +30,14 @@ export function setLanguage(lang: Lang) {
 /** Names and addresses keep their own direction inside a sentence. */
 const [isolateStart, isolateEnd] = [String.fromCharCode(0x2068), String.fromCharCode(0x2069)]
 
+export const isolate = (text: unknown) => `${isolateStart}${text}${isolateEnd}`
+
 export function t(key: Key, values: Record<string, string | number> = {}): string {
   return texts[current][key].replace(/\{(\w+)\}/g, (whole, name: string) => {
     const value = values[name]
     if (value === undefined) return whole
     if (typeof value === 'number') return number(value)
-    return isolateStart + value + isolateEnd
+    return isolate(value)
   })
 }
 
@@ -100,6 +102,27 @@ export function duration(seconds: number): string {
   if (h) return t('time.hours', { h, m })
   if (m) return t('time.minutes', { m, s })
   return t('time.seconds', { s })
+}
+
+/** The length of a film, such as "1:23:45". */
+export function length(seconds: number): string {
+  seconds = Math.round(seconds)
+  const [h, m, s] = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+  const two = (n: number) => `${n < 10 ? number(0) : ''}${number(n)}`
+  return h ? `${number(h)}:${two(m)}:${two(s)}` : `${number(m)}:${two(s)}`
+}
+
+/** The name of a language in the language of the program. */
+export function languageName(code: string, fallback: string | null): string {
+  try {
+    // Sites add endings of their own, such as "en-orig".
+    const plain = code.replace(/-orig$/, '').replaceAll('_', '-')
+    const name = new Intl.DisplayNames(locales[current], { type: 'language' }).of(plain)
+    if (name && name !== plain) return name
+  } catch {
+    // Not a code at all.
+  }
+  return fallback ?? code
 }
 
 const dateFormats = new Map<string, Intl.DateTimeFormat>()

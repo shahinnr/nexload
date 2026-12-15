@@ -148,6 +148,13 @@ pub(crate) struct Connection {
     _driver: AbortOnDrop,
 }
 
+impl Connection {
+    /// Whether it can be used again for this address.
+    pub fn leads_to(&self, url: &Url) -> bool {
+        self.origin == origin(url) && !self.sender.is_closed()
+    }
+}
+
 struct AbortOnDrop(JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
@@ -286,6 +293,11 @@ impl HttpClient {
             .clone()
     }
 
+    /// Adds what another program has received for us.
+    pub fn count_foreign(&self, bytes: u64) {
+        self.received.fetch_add(bytes, Ordering::Relaxed);
+    }
+
     /// Bytes received over all connections since the start.
     pub fn received(&self) -> u64 {
         self.received.load(Ordering::Relaxed)
@@ -319,7 +331,8 @@ impl HttpClient {
             .insert((host.to_owned(), address), Instant::now());
     }
 
-    async fn proxy_for(&self, url: &Url) -> Result<Option<Proxy>> {
+    /// The proxy for this address, if the settings or the system ask for one.
+    pub async fn proxy_for(&self, url: &Url) -> Result<Option<Proxy>> {
         match self.route_setup().0 {
             ProxySetting::Direct => return Ok(None),
             ProxySetting::Manual(proxy) => return Ok(Some(proxy)),

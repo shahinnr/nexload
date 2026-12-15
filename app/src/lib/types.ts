@@ -16,13 +16,15 @@ export interface Download {
   state: State
   error: Failure | null
   /** A completed download can still be scanned or unpacked. */
-  activity: 'offline' | 'retrying' | 'verifying' | 'scanning' | 'extracting' | null
+  activity: 'offline' | 'retrying' | 'verifying' | 'joining' | 'scanning' | 'extracting' | null
   total: number | null
   downloaded: number
   resumable: boolean | null
   connections: number | null
   speedLimit: number | null
   sequential: boolean
+  /** Put together from pieces: it has no link to renew, and its size is an estimate. */
+  planned: boolean
   queue: number
   /** Among the downloads of its queue. */
   position: number
@@ -186,6 +188,8 @@ export interface BrowserSettings {
   minSize: number
   excluded: string[]
   bypassKey: 'alt' | 'ctrl' | 'shift' | 'none'
+  /** Show a button next to videos. */
+  videoButton: boolean
 }
 
 export interface Browser {
@@ -204,6 +208,73 @@ export interface Handoff {
   size: number | null
   /** How many are waiting behind it. */
   more: number
+}
+
+/** What the window for videos is about. */
+export interface Wish {
+  id: number
+  title: string | null
+  url: string
+}
+
+export interface Media {
+  title: string
+  seconds: number | null
+  /** Best first. */
+  choices: MediaChoice[]
+  subtitles: Subtitle[]
+}
+
+export interface MediaChoice {
+  kind: 'video' | 'audio'
+  /** Lines of the picture. */
+  height: number | null
+  fps: number | null
+  /** Bits per second. */
+  bitrate: number | null
+  codec: string | null
+  extension: string
+  size: number | null
+  estimated: boolean
+  /** Subtitles can be put into the file. */
+  subtitles: boolean
+  /** Only for ordinary files. */
+  name: string | null
+}
+
+export interface Subtitle {
+  language: string
+  name: string | null
+  /** Made by speech recognition. */
+  automatic: boolean
+}
+
+export interface MediaRequest {
+  id: number
+  /** Positions in the lists of `Media`. */
+  choice: number
+  subtitles: number[]
+  title: string | null
+  directory: string | null
+  start: boolean
+}
+
+/** A program that helps with videos. */
+export interface Component {
+  id: 'ytdlp' | 'ffmpeg' | 'deno'
+  name: string
+  /** `null` if it is not installed. */
+  version: string | null
+  /** A newer version. */
+  update: string | null
+}
+
+export interface InstallProgress {
+  component: Component['id']
+  step: number
+  steps: number
+  downloaded: number
+  total: number | null
 }
 
 export interface Snapshot {
@@ -228,6 +299,8 @@ export interface FileInfo {
   resumable: boolean
   contentType: string | null
   archive: boolean
+  /** No file to keep, but there may be videos in it. */
+  page: boolean
 }
 
 export interface Place {

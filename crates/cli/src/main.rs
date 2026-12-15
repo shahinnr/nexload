@@ -383,6 +383,7 @@ async fn watch(
                 interface, error, ..
             }) => screen.message(&format!("not using {interface}: {error}")),
             Ok(Event::Verifying { .. }) => screen.message("verifying..."),
+            Ok(Event::Assembling { .. }) => screen.message("putting the file together..."),
             // `restart` passes through other states before the download is active.
             Ok(Event::StateChanged { state, .. })
                 if matches!(state, State::Completed | State::Failed | State::Paused) =>

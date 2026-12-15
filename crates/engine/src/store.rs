@@ -124,6 +124,10 @@ const MIGRATIONS: &[&str] = &[
     "
     ALTER TABLE downloads ADD COLUMN secrets BLOB;
 ",
+    // How to make a file from many pieces. Only a runner understands it.
+    "
+    ALTER TABLE downloads ADD COLUMN plan TEXT;
+",
 ];
 
 /// Servers change, so what was learned about them is used for 30 days.
@@ -212,6 +216,8 @@ pub struct Download {
     /// The server that `validators` came from.
     pub(crate) validated_host: Option<String>,
     pub(crate) part: Option<Part>,
+    /// For a [`crate::Runner`]. `None` for ordinary downloads.
+    pub plan: Option<String>,
 }
 
 /// Everything needed to add a download.
@@ -232,6 +238,7 @@ pub(crate) struct NewDownload {
     pub sort: bool,
     pub extra: Option<String>,
     pub part: Option<Part>,
+    pub plan: Option<String>,
     pub validators: Validators,
     pub validated_host: Option<String>,
 }
@@ -273,7 +280,8 @@ impl Download {
         check_same_file(expected, remote, self.checksum.is_some()).is_ok()
     }
 
-    pub(crate) fn temp_path(&self) -> Option<PathBuf> {
+    /// Where the data is until the download is complete.
+    pub fn temp_path(&self) -> Option<PathBuf> {
         Some(self.directory.join(self.temp_name.as_ref()?))
     }
 }
@@ -344,8 +352,8 @@ impl Store {
                 "INSERT INTO downloads
                     (url, headers, directory, file_name, state, connections, speed_limit,
                      created_at, mirrors, checksum, sequential, part, etag, last_modified,
-                     validated_host, queue, overwrite, sort, extra, position)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                     validated_host, queue, overwrite, sort, extra, plan, position)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                      (SELECT COALESCE(MAX(position), 0) + 1 FROM downloads))",
                 params![
                     new.url,
@@ -367,6 +375,7 @@ impl Store {
                     new.overwrite,
                     new.sort,
                     new.extra,
+                    new.plan,
                 ],
             )?;
             Ok(db.last_insert_rowid())
@@ -451,6 +460,34 @@ impl Store {
             Ok(transaction.commit()?)
         })
         .await
+    }
+
+    /// Saves how far a planned download is. Returns at once; what is saved later through
+    /// other functions still wins.
+    pub fn save_task_progress(&self, id: DownloadId, downloaded: u64, total: Option<u64>) {
+        let end = total.unwrap_or(downloaded).max(downloaded) + 1;
+        let segment = SegmentProgress {
+            start: 0,
+            written: downloaded,
+            // Never looks complete.
+            end,
+            active: false,
+        };
+        let job: Job = Box::new(move |db| {
+            let saved = db.transaction().and_then(|transaction| {
+                transaction.execute(
+                    "UPDATE downloads SET total = ? WHERE id = ?",
+                    params![total.map(|n| n as i64), id],
+                )?;
+                replace_segments(&transaction, id, &[segment])?;
+                transaction.commit()
+            });
+            if let Err(error) = saved {
+                tracing::error!(id, %error, "cannot save the progress");
+            }
+        });
+        // Without the database there is nobody to save anything for.
+        let _ = self.jobs.send(job);
     }
 
     pub async fn set_file_name(&self, id: DownloadId, name: String) -> Result<()> {
@@ -560,7 +597,7 @@ impl Store {
         let name = text(file.and_then(Path::file_name));
         self.run(move |db| {
             let mut statement = db.prepare(&select(
-                "WHERE (d.url = ? AND d.part IS NULL)
+                "WHERE (d.url = ? AND d.part IS NULL AND d.plan IS NULL)
                     OR (d.directory = ? COLLATE NOCASE AND d.file_name = ? COLLATE NOCASE)
                  ORDER BY d.id DESC",
             ))?;
@@ -1057,7 +1094,7 @@ fn select(rest: &str) -> String {
             d.connections, d.speed_limit, d.created_at, d.completed_at,
             (SELECT COALESCE(SUM(written - start), 0) FROM segments WHERE download_id = d.id),
             d.mirrors, d.checksum, d.sequential, d.part, d.validated_host, d.queue,
-            d.position, d.overwrite, d.sort, d.extra
+            d.position, d.overwrite, d.sort, d.extra, d.plan
          FROM downloads d {rest}"
     )
 }
@@ -1115,6 +1152,7 @@ fn read_download(row: &Row<'_>) -> rusqlite::Result<Download> {
         overwrite: row.get(25)?,
         sort: row.get(26)?,
         extra: row.get(27)?,
+        plan: row.get(28)?,
     })
 }
 

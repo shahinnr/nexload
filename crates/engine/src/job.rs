@@ -6,7 +6,7 @@
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hyper::header::HeaderMap;
@@ -17,6 +17,7 @@ use url::Url;
 
 use crate::coordinator::{Coordinator, LiveSettings};
 use crate::engine::FolderRule;
+use crate::fetch::Fetcher;
 use crate::http::{HttpClient, Probe, RemoteFile, Route, parse_url, redact};
 use crate::limits::{ConnectionBudget, SpeedLimiter};
 use crate::network::Network;
@@ -25,6 +26,7 @@ use crate::segment::SegmentMap;
 use crate::source::{Source, headers_for_mirror};
 use crate::stats::Collector;
 use crate::store::{Download, Store};
+use crate::task::{self, Task};
 use crate::zip;
 use crate::{
     DownloadId, EngineConfig, Error, ErrorKind, Event, Result, SegmentProgress, filename,
@@ -46,6 +48,8 @@ pub(crate) struct Job {
     pub network: Arc<Network>,
     pub config: Arc<EngineConfig>,
     pub events: broadcast::Sender<Event>,
+    /// What `headers` were made from.
+    pub given_headers: Vec<(String, String)>,
     pub headers: HeaderMap,
     pub cancel: CancellationToken,
     pub settings: watch::Receiver<LiveSettings>,
@@ -67,6 +71,9 @@ impl Job {
     pub async fn run(self) -> Result<Outcome> {
         let mut record = self.store.get(self.id).await?;
         let saved = self.store.segments(self.id).await?;
+        if record.plan.is_some() {
+            return self.run_plan(record, &saved).await;
+        }
 
         let all_written = !saved.is_empty() && saved.iter().all(|s| s.written == s.end);
         if all_written {
@@ -123,6 +130,91 @@ impl Job {
                 self.finish(record).await
             }
         }
+    }
+
+    /// Lets the runner make the file, then treats it like any other.
+    async fn run_plan(&self, mut record: Download, saved: &[SegmentProgress]) -> Result<Outcome> {
+        let folder = task::work_folder(&record);
+        if let [whole] = saved
+            && whole.written == whole.end
+        {
+            // The program ended after the file was made but before it got its name.
+            let has_size = |path: Option<PathBuf>| {
+                let size = path.and_then(|p| p.metadata().ok()).map(|m| m.len());
+                size == Some(whole.end)
+            };
+            if has_size(record.temp_path()) {
+                return self.finish(record).await;
+            }
+            if has_size(record.path()) {
+                return Ok(Outcome::Completed);
+            }
+        }
+        let Some(runner) = &self.config.runner else {
+            return Err(Error::new(
+                ErrorKind::InvalidState,
+                "nobody here can carry out this download",
+            ));
+        };
+        let has_place = record.temp_path().is_some_and(|p| p.is_file());
+        if !has_place {
+            let name = record.file_name.clone();
+            self.create_file(&mut record, name.unwrap_or_else(|| "video.mp4".into()))?;
+            record.resumable = Some(true);
+            self.store.save_prepared(&record, saved.to_vec()).await?;
+        }
+        std::fs::create_dir_all(&folder)
+            .map_err(|e| Error::disk("cannot create the folder", &e))?;
+        let _ = self.events.send(Event::Prepared { id: self.id });
+
+        let task = Task {
+            id: self.id,
+            plan: record.plan.clone().unwrap_or_default(),
+            headers: self.given_headers.clone(),
+            folder: folder.clone(),
+            fetcher: Fetcher {
+                http: self.http.clone(),
+                network: self.network.clone(),
+                config: self.config.clone(),
+                budget: self.budget.clone(),
+                limiters: self.limiters.clone(),
+                stats: self.stats.clone(),
+                headers: self.headers.clone(),
+                credentials_for: parse_url(&record.url)?,
+                trouble: task::announce(self.events.clone(), self.id),
+            },
+            store: self.store.clone(),
+            events: self.events.clone(),
+            settings: self.settings.clone(),
+            saved: Mutex::default(),
+        };
+        let made = tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => return Ok(Outcome::Paused),
+            made = runner.run(&task) => made?,
+        };
+
+        let temp = record.temp_path().unwrap_or_default();
+        let size = made
+            .metadata()
+            .map_err(|e| Error::disk("cannot read the finished file", &e))?
+            .len();
+        record.total = Some(size);
+        let whole = SegmentProgress {
+            start: 0,
+            written: size,
+            end: size,
+            active: false,
+        };
+        // The order matters if the program ends in between: without the right file at
+        // `temp`, the runner is asked again and finds its pieces.
+        std::fs::rename(&made, &temp)
+            .map_err(|e| Error::disk("cannot move the finished file", &e))?;
+        self.store.save_prepared(&record, vec![whole]).await?;
+        if let Err(error) = std::fs::remove_dir_all(&folder) {
+            tracing::warn!(id = self.id, %error, "cannot delete the pieces");
+        }
+        self.finish(record).await
     }
 
     /// Finds the first address that works. Returns `None` if cancelled.
@@ -311,7 +403,16 @@ impl Job {
                 .truncate(true)
                 .open(temp)
                 .map_err(|e| disk("cannot open the partial file", e))?,
-            None => self.create_file(record, remote)?,
+            None => {
+                let base = record.file_name.clone().unwrap_or_else(|| {
+                    filename::choose(
+                        remote.disposition.as_deref(),
+                        &remote.url,
+                        remote.content_type.as_deref(),
+                    )
+                });
+                self.create_file(record, base)?
+            }
         };
         record.total = total;
         record.resumable = Some(remote.ranges);
@@ -358,15 +459,8 @@ impl Job {
     }
 
     /// Picks an unused name and creates the temporary file, which also claims the name.
-    fn create_file(&self, record: &mut Download, remote: &RemoteFile) -> Result<File> {
+    fn create_file(&self, record: &mut Download, base: String) -> Result<File> {
         let disk = |action: &str, e: io::Error| Error::disk(action, &e);
-        let base = record.file_name.clone().unwrap_or_else(|| {
-            filename::choose(
-                remote.disposition.as_deref(),
-                &remote.url,
-                remote.content_type.as_deref(),
-            )
-        });
         if std::mem::take(&mut record.sort)
             && let Some(rule) = self.folders.iter().find(|rule| rule.applies_to(&base))
         {
